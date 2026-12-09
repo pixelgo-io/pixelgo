@@ -1,3 +1,4 @@
+#include "metrics.h"
 #include "tools.h"
 #include "sandbox.h"
 #include "json_util.h"
@@ -32,6 +33,7 @@ tool_result_t tool_read_file(agent_t *agent, const char *input_json) {
 
     char resolved[PATH_MAX];
     if (!sandbox_resolve_path_ex(agent->dir, agent->shared_dir, path, resolved)) {
+        metrics_sandbox_refusal(agent->id);
         LOG_W("read_file: access denied, path '%s' escapes the sandbox", path);
         return tool_err("access denied, path outside agent sandbox");
     }
@@ -85,8 +87,14 @@ static int ensure_parent_dirs(agent_t *agent, const char *path) {
         partial[i] = 0;
 
         char resolved[PATH_MAX];
-        if (!sandbox_resolve_path_ex(agent->dir, agent->shared_dir, partial, resolved))
+        if (!sandbox_resolve_path_ex(agent->dir, agent->shared_dir, partial, resolved)) {
+            /* Counted like the others. A directory component outside the
+               sandbox is the same refusal as a file outside it, and leaving it
+               uncounted would make a write that escapes through its parent
+               path look like a write that never happened. */
+            metrics_sandbox_refusal(agent->id);
             return 0;   /* outside the sandbox: refuse before creating anything */
+        }
 
         struct stat st;
         if (stat(resolved, &st) == 0) {
@@ -135,6 +143,7 @@ tool_result_t tool_write_file(agent_t *agent, const char *input_json) {
     char resolved[PATH_MAX];
     if (!sandbox_resolve_path_ex(agent->dir, agent->shared_dir, path, resolved)) {
         cJSON_Delete(args);
+        metrics_sandbox_refusal(agent->id);
         LOG_W("write_file: access denied, path '%s' escapes the sandbox", path);
         return tool_err("access denied, path outside agent sandbox");
     }
@@ -172,6 +181,7 @@ tool_result_t tool_list_dir(agent_t *agent, const char *input_json) {
 
     char resolved[PATH_MAX];
     if (!sandbox_resolve_path_ex(agent->dir, agent->shared_dir, path, resolved)) {
+        metrics_sandbox_refusal(agent->id);
         LOG_W("list_dir: access denied, path '%s' escapes the sandbox", path);
         return tool_err("access denied, path outside agent sandbox");
     }

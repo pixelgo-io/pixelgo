@@ -27,6 +27,7 @@ SRC = \
 	src/core/history.c \
 	src/core/envfile.c \
 	src/core/usage.c \
+	src/core/metrics.c \
 	src/core/selfhost.c \
 	src/core/data_request_audit.c \
 	src/tools/json_util.c \

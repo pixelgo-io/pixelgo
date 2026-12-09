@@ -82,6 +82,7 @@ a client must not rely on it until its status changes.
 | GET | `/api/history` | `application/json; charset=utf-8` | 131072 | implemented |
 | POST | `/api/history/reset` | `application/json; charset=utf-8` | 4096 | implemented |
 | GET | `/api/limits` | `application/json; charset=utf-8` | 4096 | implemented |
+| GET | `/api/metrics` | `application/json; charset=utf-8` | 16384 | implemented |
 | GET | `/api/flows` | `application/json; charset=utf-8` | 8192 | implemented |
 | POST | `/api/flows` | `application/json; charset=utf-8` | 4096 | implemented |
 | POST | `/api/flow/diagram` | `application/json; charset=utf-8` | 16384 | implemented |
@@ -253,6 +254,54 @@ Clears an agent's history.
 Limits in effect for this server.
 
 - `200` — `{"http_max_body": number}`: the effective request body cap, in bytes.
+
+### `GET /api/metrics`
+
+Counters, as numbers, for something that polls while nobody is watching. A run
+that has gone wrong looks from outside exactly like one that has not; this is
+where the difference is readable. The same facts are in the log as sentences,
+and a watcher that had to grep them would break the first time somebody
+reworded a message.
+
+Monotonic since the server started. Two reads and a subtraction give a rate —
+there is no history here, by design.
+
+- `200` — an object:
+  - `enabled` (boolean) — **read this first.** `false` means every number
+    below is a zero that was never counted, which is not the same as a zero
+    that was. It is `false` when the shared counters could not be mapped, or
+    when something other than `serve` answered.
+  - `started_unix` (number), `uptime_seconds` (number) — when counting began.
+  - `totals` — `tool_calls`, `tool_errors`, `sandbox_refusals`,
+    `repeated_calls`, all numbers, for the whole server:
+    - `tool_calls` — every call that reached the dispatcher. On its own it says
+      nothing; it is the denominator for the rest.
+    - `tool_errors` — of those, the ones that came back as a failure. The same
+      tool failing twenty times is a run that is not progressing.
+    - `sandbox_refusals` — a path that resolved outside the agent's sandbox.
+      Counted at each refusal, including a directory component refused while
+      creating a path.
+    - `repeated_calls` — the same tool with the same input, seen again within
+      the last 16 calls of that agent. This is what a loop looks like in
+      numbers.
+  - `agents_dropped` (number) — agents that asked for a per-agent slot and did
+    not get one. Their calls are in `totals`. A breakdown that does not add up
+    says so here rather than looking like a counting error.
+  - `agent_slots` (number) — how many agents are tracked separately.
+  - `agents` — array, at most `agent_slots` long: `id` (string) plus the same
+    four counters for that agent.
+
+The response size cannot grow with the number of agents, which is why
+`agents_dropped` exists. `totals` may read slightly ahead of the sum of
+`agents` in a snapshot taken while work is happening: the totals are read
+first, so the breakdown lags and never exceeds.
+
+Not thresholds and not alerting. What counts as abnormal is a judgement, and it
+belongs to whatever polls this.
+
+Token usage and cost are **not** here yet: they are written to
+`<agent_dir>/_usage.json` and are still only readable by being the
+orchestrator. See issue #48.
 
 ### `GET /api/flows`
 
