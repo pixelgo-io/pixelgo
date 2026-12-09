@@ -1,3 +1,4 @@
+#include "metrics.h"
 #include "tools.h"
 #include "sandbox.h"
 #include "json_util.h"
@@ -668,6 +669,7 @@ tool_result_t tool_search_files(agent_t *agent, const char *input_json) {
 
     char resolved[PATH_MAX];
     if (!sandbox_resolve_path_ex(agent->dir, agent->shared_dir, path, resolved)) {
+        metrics_sandbox_refusal(agent->id);
         LOG_W("search_files: access denied, path '%s' escapes the sandbox", path);
         return tool_err("access denied, path outside agent sandbox");
     }

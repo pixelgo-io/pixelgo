@@ -11,6 +11,7 @@
 #include "daemon.h"
 #include "shutdown.h"
 #include "jobs.h"
+#include "metrics.h"
 #include "envfile.h"
 #include "selfhost.h"
 #include "log.h"
@@ -463,11 +464,26 @@ static int cmd_serve(int port, int as_daemon) {
     /* We clean up old jobs (over 24h) at startup. */
     jobs_cleanup(24 * 3600);
 
+    /*
+     * The counters, BEFORE http_serve, and that order is the whole design.
+     *
+     * http_serve forks per connection, the connection child forks per job, and
+     * the job child forks the agent. A mapping made here is inherited by all
+     * of them; one made later would exist in the server only, and the processes
+     * that do the work - the ones worth counting - would increment nothing.
+     *
+     * A failure is logged and ignored: a server that cannot count is still a
+     * server. See metrics.h.
+     */
+    (void)metrics_init();
+
     if (http_serve(port, web_handler) != 0) {
         fprintf(stderr, "Could not start the server on port %d\n", port);
+        metrics_shutdown();
         daemon_cleanup_pidfile();
         return 1;
     }
+    metrics_shutdown();
     return 0;
 }
 

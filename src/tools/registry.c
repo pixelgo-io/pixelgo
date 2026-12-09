@@ -1,3 +1,4 @@
+#include "metrics.h"
 #include "tools.h"
 #include "log.h"
 #include <string.h>
@@ -65,5 +66,17 @@ tool_result_t tool_dispatch(agent_t *agent, const char *tool_name, const char *i
     }
 
     /* STEP 3: execute. Each implementation validates its own arguments. */
-    return entry->fn(agent, input_json);
+    tool_result_t r = entry->fn(agent, input_json);
+
+    /*
+     * Counted here because this is the only place a tool executes, so it is
+     * the only place where the count cannot drift from what happened.
+     *
+     * The hash is what makes a loop visible: an agent repeating the same call
+     * with the same input is the failure that costs the most and shows the
+     * least, and history.c has been computing exactly this hash for
+     * compaction and discarding the fact. See metrics.h.
+     */
+    metrics_tool_call(agent->id, r.ok, metrics_call_hash(tool_name, input_json));
+    return r;
 }

@@ -1,5 +1,6 @@
 #include "http_server.h"
 #include "web_api.h"
+#include "metrics.h"
 #include "workspace.h"
 #include "agent_run.h"
 #include "ai_loop.h"
@@ -1218,6 +1219,75 @@ static void route_logs(const http_req_t *req, http_res_t *res) {
 }
 
 /*
+ * GET /api/metrics - the counters, as numbers.
+ *
+ * WHY numbers and not prose: this route exists for a watcher that runs when
+ * nobody is looking. One that had to grep log lines would break the first time
+ * somebody reworded a message, and the counters it reads are already in the
+ * log as sentences - a sandbox refusal is a LOG_W and nothing else.
+ *
+ * WHY a snapshot and not a history: monotonic counters since the server
+ * started. Two reads and a subtraction give a rate, which is what a rate is.
+ * Storing a series here would be pixelgo growing a database it has no use for.
+ *
+ * `enabled` is the field to read first. False means every number below it is a
+ * zero that was never counted, which a reader has to be able to tell from a
+ * zero that was - and that happens when the shared mapping could not be made,
+ * or when something other than `serve` is answering.
+ *
+ * The response cannot grow: the per-agent array is bounded by
+ * METRICS_MAX_AGENTS, not by how many agents exist. `agents_dropped` says how
+ * many asked for a slot and did not get one, so a breakdown that does not add
+ * up to the totals explains itself instead of looking like a counting bug.
+ * That is the /api/history collision not repeated - see issue #44.
+ */
+static void route_metrics(http_res_t *res) {
+    metrics_snapshot_t m;
+    metrics_read(&m);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) { http_res_error(res, 500, "out of memory"); return; }
+
+    cJSON_AddBoolToObject(root, "enabled", m.enabled ? 1 : 0);
+    cJSON_AddNumberToObject(root, "started_unix", (double)m.started_unix);
+    cJSON_AddNumberToObject(root, "uptime_seconds", (double)m.uptime_seconds);
+
+    cJSON *tot = cJSON_CreateObject();
+    cJSON_AddNumberToObject(tot, "tool_calls", (double)m.tool_calls);
+    cJSON_AddNumberToObject(tot, "tool_errors", (double)m.tool_errors);
+    cJSON_AddNumberToObject(tot, "sandbox_refusals", (double)m.sandbox_refusals);
+    cJSON_AddNumberToObject(tot, "repeated_calls", (double)m.repeated_calls);
+    cJSON_AddItemToObject(root, "totals", tot);
+
+    cJSON_AddNumberToObject(root, "agents_dropped", (double)m.agents_dropped);
+    cJSON_AddNumberToObject(root, "agent_slots", (double)METRICS_MAX_AGENTS);
+
+    cJSON *arr = cJSON_CreateArray();
+    for (int i = 0; i < m.agent_count; i++) {
+        cJSON *a = cJSON_CreateObject();
+        /* Through cJSON rather than snprintf: an agent id is whatever somebody
+           typed, and a quote in it would otherwise end the string early and
+           produce JSON that is not JSON. */
+        cJSON_AddStringToObject(a, "id", m.agents[i].id);
+        cJSON_AddNumberToObject(a, "tool_calls", (double)m.agents[i].tool_calls);
+        cJSON_AddNumberToObject(a, "tool_errors", (double)m.agents[i].tool_errors);
+        cJSON_AddNumberToObject(a, "sandbox_refusals",
+                                (double)m.agents[i].sandbox_refusals);
+        cJSON_AddNumberToObject(a, "repeated_calls",
+                                (double)m.agents[i].repeated_calls);
+        cJSON_AddItemToArray(arr, a);
+    }
+    cJSON_AddItemToObject(root, "agents", arr);
+
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!out) { http_res_error(res, 500, "out of memory"); return; }
+
+    http_res_static(res, 200, "application/json; charset=utf-8", out, strlen(out));
+    res->body_is_heap = 1;
+}
+
+/*
  * GET /healthz - liveness.
  *
  * Deliberately the dullest route in the file: no state, no filesystem, no
@@ -1296,6 +1366,9 @@ static void route_flows_list_r(const http_req_t *req, http_res_t *res) {
 static void route_limits_r(const http_req_t *req, http_res_t *res) {
     (void)req; route_limits(res);
 }
+static void route_metrics_r(const http_req_t *req, http_res_t *res) {
+    (void)req; route_metrics(res);
+}
 
 #define CT_JSON "application/json; charset=utf-8"
 #define CT_HTML "text/html; charset=utf-8"
@@ -1324,6 +1397,7 @@ static const web_route_t ROUTES[] = {
     { "GET",  "/api/history",                    CT_JSON, 131072,               route_history_get },
     { "POST", "/api/history/reset",              CT_JSON, SMALL,                route_history_reset },
     { "GET",  "/api/limits",                     CT_JSON, SMALL,                route_limits_r },
+    { "GET",  "/api/metrics",                    CT_JSON, 16384,                route_metrics_r },
     { "GET",  "/api/flows",                      CT_JSON, 8192,                 route_flows_list_r },
     { "POST", "/api/flows",                      CT_JSON, SMALL,                route_flow_save },
     { "POST", "/api/flow/diagram",               CT_JSON, 16384,                route_flow_diagram },
