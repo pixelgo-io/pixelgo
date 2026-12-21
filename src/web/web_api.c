@@ -1,6 +1,7 @@
 #include "http_server.h"
 #include "web_api.h"
 #include "metrics.h"
+#include "usage.h"
 #include "workspace.h"
 #include "agent_run.h"
 #include "ai_loop.h"
@@ -1235,13 +1236,26 @@ static void route_logs(const http_req_t *req, http_res_t *res) {
  * zero that was - and that happens when the shared mapping could not be made,
  * or when something other than `serve` is answering.
  *
- * The response cannot grow: the per-agent array is bounded by
- * METRICS_MAX_AGENTS, not by how many agents exist. `agents_dropped` says how
- * many asked for a slot and did not get one, so a breakdown that does not add
- * up to the totals explains itself instead of looking like a counting bug.
- * That is the /api/history collision not repeated - see issue #44.
+ * The response cannot grow with how much work has happened, and the cap is
+ * arithmetic rather than hope:
+ *
+ *   counters: METRICS_MAX_AGENTS (32) x (METRICS_ID_MAX id + four numbers
+ *             + keys) ~ 32 x 200 =  6.4 KB
+ *   usage:    MAX_AGENTS (32) x (MAX_STR id + MAX_STR model + provider
+ *             + five numbers + keys) ~ 32 x 800 = 25.6 KB
+ *   tools:    METRICS_MAX_TOOLS (24) x (name + three numbers
+ *             + keys) ~ 24 x 120                        =  2.9 KB
+ *   envelope, totals, workspace name                    ~  1 KB
+ *                                                         -------
+ *                                                          36 KB
+ *
+ * The declared maximum is 65536, which leaves room for a field being added
+ * later without the route starting to answer 500. `agents_dropped` says how
+ * many agents asked for a counter slot and did not get one, so a breakdown
+ * that does not add up to the totals explains itself instead of looking like a
+ * counting bug. That is the /api/history collision not repeated - see #44.
  */
-static void route_metrics(http_res_t *res) {
+static void route_metrics(const http_req_t *req, http_res_t *res) {
     metrics_snapshot_t m;
     metrics_read(&m);
 
@@ -1257,6 +1271,10 @@ static void route_metrics(http_res_t *res) {
     cJSON_AddNumberToObject(tot, "tool_errors", (double)m.tool_errors);
     cJSON_AddNumberToObject(tot, "sandbox_refusals", (double)m.sandbox_refusals);
     cJSON_AddNumberToObject(tot, "repeated_calls", (double)m.repeated_calls);
+    cJSON_AddNumberToObject(tot, "tool_ms", (double)m.tool_ms);
+    cJSON_AddNumberToObject(tot, "approval_waits", (double)m.approval_waits);
+    cJSON_AddNumberToObject(tot, "approvals_denied", (double)m.approvals_denied);
+    cJSON_AddNumberToObject(tot, "approval_wait_ms", (double)m.approval_wait_ms);
     cJSON_AddItemToObject(root, "totals", tot);
 
     cJSON_AddNumberToObject(root, "agents_dropped", (double)m.agents_dropped);
@@ -1275,9 +1293,126 @@ static void route_metrics(http_res_t *res) {
                                 (double)m.agents[i].sandbox_refusals);
         cJSON_AddNumberToObject(a, "repeated_calls",
                                 (double)m.agents[i].repeated_calls);
+        cJSON_AddNumberToObject(a, "tool_ms", (double)m.agents[i].tool_ms);
+        cJSON_AddNumberToObject(a, "approval_waits",
+                                (double)m.agents[i].approval_waits);
+        cJSON_AddNumberToObject(a, "approvals_denied",
+                                (double)m.agents[i].approvals_denied);
+        cJSON_AddNumberToObject(a, "approval_wait_ms",
+                                (double)m.agents[i].approval_wait_ms);
         cJSON_AddItemToArray(arr, a);
     }
     cJSON_AddItemToObject(root, "agents", arr);
+
+    /*
+     * The same calls, broken down by tool instead of by agent.
+     *
+     * Two views of one set of calls, because they answer different questions.
+     * Per agent says which part of a graph is in trouble. Per tool says what
+     * kind: twenty run_command errors is a build that will not build, twenty
+     * read_file errors is an agent hunting for something that is not there,
+     * and the per-agent number cannot tell those apart.
+     */
+    cJSON_AddNumberToObject(root, "tools_dropped", (double)m.tools_dropped);
+    cJSON_AddNumberToObject(root, "tool_slots", (double)METRICS_MAX_TOOLS);
+
+    cJSON *tarr = cJSON_CreateArray();
+    for (int i = 0; i < m.tool_count; i++) {
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddStringToObject(t, "name", m.tools[i].name);
+        cJSON_AddNumberToObject(t, "calls", (double)m.tools[i].calls);
+        cJSON_AddNumberToObject(t, "errors", (double)m.tools[i].errors);
+        cJSON_AddNumberToObject(t, "tool_ms", (double)m.tools[i].tool_ms);
+        cJSON_AddItemToArray(tarr, t);
+    }
+    cJSON_AddItemToObject(root, "tools", tarr);
+
+    /*
+     * Tokens and cost, which are keyed differently from everything above.
+     *
+     * The counters live in shared memory and are keyed by agent id. Usage is
+     * written to <agent_dir>/_usage.json by ai_loop and is keyed by workspace
+     * and agent. Presenting them as one list would mean inventing a join that
+     * does not exist: two workspaces may hold agents with the same id, and the
+     * counters cannot tell them apart.
+     *
+     * So usage is reported only when the caller names a workspace, and it sits
+     * in its own section. Without `?ws=`, `usage` is null rather than empty -
+     * "you did not ask" and "there is none" are different answers, and a
+     * watcher polling for a rising bill needs to know which it got.
+     *
+     * This also keeps the response bounded without a directory walk: one
+     * workspace holds at most WORKSPACE_MAX_AGENTS agents, so the section
+     * cannot grow with how many workspaces exist on disk.
+     */
+    char wsname[MAX_STR];
+    if (!http_query_get(req->query, "ws", wsname, sizeof(wsname))) {
+        cJSON_AddNullToObject(root, "usage");
+    } else {
+        workspace_t ws;
+        if (!load_ws(wsname, &ws)) {
+            /* Named a workspace that is not there: say so in the field rather
+               than failing the whole route, because the counters above are
+               still valid and a watcher still wants them. */
+            cJSON *u = cJSON_CreateObject();
+            cJSON_AddStringToObject(u, "workspace", wsname);
+            cJSON_AddStringToObject(u, "error", "no such workspace");
+            cJSON_AddItemToObject(root, "usage", u);
+        } else {
+            cJSON *u = cJSON_CreateObject();
+            cJSON_AddStringToObject(u, "workspace", ws.name);
+
+            usage_t total = {0};
+            int reported = 0;
+            cJSON *per = cJSON_CreateArray();
+
+            for (int i = 0; i < ws.agent_count; i++) {
+                agent_t *a = &ws.agents[i];
+                if (a->type != AGENT_TYPE_AI) continue;
+
+                usage_t uu = {0};
+                char model[MAX_STR] = "";
+                llm_provider_id_t prov = LLM_PROVIDER_UNKNOWN;
+                /* A missing file is the normal case for an agent that has not
+                   run yet. It is skipped rather than reported as zeros, so a
+                   reader can tell "has not run" from "ran and cost nothing". */
+                if (!usage_read_dir(a->dir, &uu, model, sizeof(model), &prov))
+                    continue;
+
+                reported++;
+                usage_add(&total, &uu);
+
+                cJSON *e = cJSON_CreateObject();
+                cJSON_AddStringToObject(e, "id", a->id);
+                cJSON_AddStringToObject(e, "provider", provider_to_string(prov));
+                cJSON_AddStringToObject(e, "model", model);
+                cJSON_AddNumberToObject(e, "input_tokens", (double)uu.input_tokens);
+                cJSON_AddNumberToObject(e, "output_tokens", (double)uu.output_tokens);
+                cJSON_AddNumberToObject(e, "cache_write_tokens",
+                                        (double)uu.cache_write_tokens);
+                cJSON_AddNumberToObject(e, "cache_read_tokens",
+                                        (double)uu.cache_read_tokens);
+                cJSON_AddNumberToObject(e, "cost_micro_usd", (double)uu.cost_micro_usd);
+                cJSON_AddItemToArray(per, e);
+            }
+
+            cJSON_AddNumberToObject(u, "agents_reporting", (double)reported);
+            cJSON_AddNumberToObject(u, "agents_in_workspace", (double)ws.agent_count);
+
+            cJSON *tot = cJSON_CreateObject();
+            cJSON_AddNumberToObject(tot, "input_tokens", (double)total.input_tokens);
+            cJSON_AddNumberToObject(tot, "output_tokens", (double)total.output_tokens);
+            cJSON_AddNumberToObject(tot, "cache_write_tokens",
+                                    (double)total.cache_write_tokens);
+            cJSON_AddNumberToObject(tot, "cache_read_tokens",
+                                    (double)total.cache_read_tokens);
+            cJSON_AddNumberToObject(tot, "cost_micro_usd", (double)total.cost_micro_usd);
+            cJSON_AddItemToObject(u, "totals", tot);
+
+            cJSON_AddItemToObject(u, "agents", per);
+            cJSON_AddItemToObject(root, "usage", u);
+        }
+    }
 
     char *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
@@ -1367,7 +1502,7 @@ static void route_limits_r(const http_req_t *req, http_res_t *res) {
     (void)req; route_limits(res);
 }
 static void route_metrics_r(const http_req_t *req, http_res_t *res) {
-    (void)req; route_metrics(res);
+    route_metrics(req, res);
 }
 
 #define CT_JSON "application/json; charset=utf-8"
@@ -1397,7 +1532,7 @@ static const web_route_t ROUTES[] = {
     { "GET",  "/api/history",                    CT_JSON, 131072,               route_history_get },
     { "POST", "/api/history/reset",              CT_JSON, SMALL,                route_history_reset },
     { "GET",  "/api/limits",                     CT_JSON, SMALL,                route_limits_r },
-    { "GET",  "/api/metrics",                    CT_JSON, 16384,                route_metrics_r },
+    { "GET",  "/api/metrics",                    CT_JSON, 65536,                route_metrics_r },
     { "GET",  "/api/flows",                      CT_JSON, 8192,                 route_flows_list_r },
     { "POST", "/api/flows",                      CT_JSON, SMALL,                route_flow_save },
     { "POST", "/api/flow/diagram",               CT_JSON, 16384,                route_flow_diagram },

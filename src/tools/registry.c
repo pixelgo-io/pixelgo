@@ -3,6 +3,7 @@
 #include "log.h"
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 
 /* Implementations - in file_tools.c */
 tool_result_t tool_read_file(agent_t *agent, const char *input_json);
@@ -66,7 +67,21 @@ tool_result_t tool_dispatch(agent_t *agent, const char *tool_name, const char *i
     }
 
     /* STEP 3: execute. Each implementation validates its own arguments. */
+    /*
+     * Timed here because this is where the call begins and ends, and because
+     * CLOCK_MONOTONIC is the only clock that cannot be moved under us by ntp
+     * or by somebody setting the date. Wall time, not CPU time: a tool waiting
+     * on a slow build is slow from the agent's side regardless of whether a
+     * core was busy.
+     */
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+
     tool_result_t r = entry->fn(agent, input_json);
+
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long ms = (t1.tv_sec - t0.tv_sec) * 1000L +
+              (t1.tv_nsec - t0.tv_nsec) / 1000000L;
 
     /*
      * Counted here because this is the only place a tool executes, so it is
@@ -77,6 +92,7 @@ tool_result_t tool_dispatch(agent_t *agent, const char *tool_name, const char *i
      * least, and history.c has been computing exactly this hash for
      * compaction and discarding the fact. See metrics.h.
      */
-    metrics_tool_call(agent->id, r.ok, metrics_call_hash(tool_name, input_json));
+    metrics_tool_call(agent->id, tool_name, r.ok,
+                      metrics_call_hash(tool_name, input_json), ms);
     return r;
 }

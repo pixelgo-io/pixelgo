@@ -50,6 +50,19 @@
 #define METRICS_ID_MAX 64
 
 /*
+ * How many tools are tracked separately.
+ *
+ * There are five today. MCP (#53) will add more, from servers nobody has
+ * written yet, so this is sized for that rather than for the registry as it
+ * stands. Past it, calls still count in the totals and lose their per-tool
+ * line, the same way agents do.
+ */
+#define METRICS_MAX_TOOLS 24
+
+/* Characters kept of a tool name. */
+#define METRICS_TOOL_NAME_MAX 32
+
+/*
  * How many recent call hashes are remembered per agent, for the repeat count.
  *
  * Small on purpose. A loop is a call repeated within a few turns; a call that
@@ -66,7 +79,29 @@ typedef struct {
     long tool_errors;       /* of those, the ones that came back ok = 0        */
     long sandbox_refusals;  /* a path that resolved outside the sandbox        */
     long repeated_calls;    /* same tool, same input, seen again recently      */
+    long tool_ms;           /* wall time spent inside this agent's tool calls  */
+
+    long approval_waits;    /* times this agent stopped to ask a person        */
+    long approvals_denied;  /* of those, the ones that came back refused       */
+    long approval_wait_ms;  /* wall time spent waiting for an answer           */
 } metrics_agent_t;
+
+/*
+ * One tool's counters.
+ *
+ * WHY per tool as well as per agent: they answer different questions. Per
+ * agent says which part of a graph is in trouble. Per tool says what kind of
+ * trouble - twenty run_command failures is a build that will not build, twenty
+ * read_file failures is an agent looking for something that is not there, and
+ * the per-agent number cannot tell those apart.
+ */
+typedef struct {
+    char name[METRICS_TOOL_NAME_MAX];
+
+    long calls;
+    long errors;
+    long tool_ms;           /* wall time spent inside calls to this tool       */
+} metrics_tool_t;
 
 /* The whole snapshot, as a reader sees it. */
 typedef struct {
@@ -83,13 +118,45 @@ typedef struct {
     long sandbox_refusals;
     long repeated_calls;
 
+    /*
+     * Wall time spent inside tool calls, in milliseconds.
+     *
+     * Not the run's duration: an agent waiting on the provider, or on a person
+     * to approve something, is not counted here. This is time spent doing, and
+     * comparing it against how long the run has actually taken is how you tell
+     * a slow tool from a slow model.
+     */
+    long tool_ms;
+
+    /*
+     * Approvals.
+     *
+     * An agent blocked on a decision nobody is making looks, from outside,
+     * exactly like an agent doing slow work: no errors, no refusals, and the
+     * clock running. These three are what tell them apart.
+     *
+     * A denial includes the case where there was nobody to ask: an agent
+     * configured to need approval is denied rather than let through when
+     * neither the browser nor a terminal is available. That is the right
+     * behaviour and it is also invisible, so it is counted here.
+     */
+    long approval_waits;
+    long approvals_denied;
+    long approval_wait_ms;
+
     /* Agents that asked for a slot and did not get one, because the table was
        full. Their calls are in the totals above. Reported so that a breakdown
        which does not add up to the total says why. */
     long agents_dropped;
 
+    /* The same, for the tool table. */
+    long tools_dropped;
+
     int             agent_count;
     metrics_agent_t agents[METRICS_MAX_AGENTS];
+
+    int             tool_count;
+    metrics_tool_t  tools[METRICS_MAX_TOOLS];
 } metrics_snapshot_t;
 
 /*
@@ -111,8 +178,13 @@ void metrics_shutdown(void);
  * Called from tool_dispatch, the one place a tool executes, with the result's
  * ok flag and a hash of the call. The hash is what makes a repeat detectable;
  * pass 0 if there is none and the repeat check is skipped.
+ *
+ * `tool_name` may be NULL, in which case the call counts in the totals and in
+ * the agent's line but gets no per-tool line. `duration_ms` is the wall time
+ * the call took; pass 0 if it was not measured.
  */
-void metrics_tool_call(const char *agent_id, int ok, unsigned long long call_hash);
+void metrics_tool_call(const char *agent_id, const char *tool_name, int ok,
+                       unsigned long long call_hash, long duration_ms);
 
 /*
  * Records one sandbox refusal.
@@ -123,6 +195,15 @@ void metrics_tool_call(const char *agent_id, int ok, unsigned long long call_has
  * refusal by its message, which breaks the first time somebody rewords it.
  */
 void metrics_sandbox_refusal(const char *agent_id);
+
+/*
+ * Records one wait for a person's approval.
+ *
+ * `granted` is the answer, `duration_ms` how long it took to arrive. A wait
+ * that ended because nobody could be asked counts as denied and as a wait,
+ * because from the run's side both cost time and both stopped the work.
+ */
+void metrics_approval_wait(const char *agent_id, int granted, long duration_ms);
 
 /* Fills out with the current values. Safe with the counters disabled: out is
    zeroed and out->enabled is 0. */

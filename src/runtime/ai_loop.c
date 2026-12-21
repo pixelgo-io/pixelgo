@@ -6,11 +6,13 @@
 #include "history.h"
 #include "usage.h"
 #include "events.h"
+#include "metrics.h"
 #include "log.h"
 #include "data_request_audit.h"
 #include "shutdown.h"
 #include "http_server.h"   /* for HTTP_MAX_BODY_CEILING - see the edited_text
                                buffer sizing in the data-approval gateway below */
+#include <time.h>
 #include <unistd.h>
 #include <signal.h>
 #include <termios.h>
@@ -72,8 +74,8 @@ static void approval_signal_handler(int sig) {
     raise(sig);
 }
 
-static int ask_approval(const char *agent_id, const char *tool_name,
-                        const char *summary) {
+static int ask_approval_inner(const char *agent_id, const char *tool_name,
+                              const char *summary) {
     /*
      * Two channels, and the ORDER matters:
      *   1. a web job  -> ask in the browser
@@ -273,6 +275,30 @@ static void append_tool_result(cJSON *results, const char *tool_use_id,
     cJSON_AddStringToObject(block, "content", tr->output);
     if (!tr->ok) cJSON_AddBoolToObject(block, "is_error", 1);
     cJSON_AddItemToArray(results, block);
+}
+
+
+/*
+ * Times the wait, for both callers at once.
+ *
+ * Wrapped rather than measured at each call site because there are two of them
+ * and a third would be added without the timing. An agent blocked on a
+ * decision nobody is making looks from outside exactly like an agent doing
+ * slow work - this is the number that tells them apart.
+ */
+static int ask_approval(const char *agent_id, const char *tool_name,
+                        const char *summary) {
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+
+    int granted = ask_approval_inner(agent_id, tool_name, summary);
+
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long ms = (t1.tv_sec - t0.tv_sec) * 1000L +
+              (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+
+    metrics_approval_wait(agent_id, granted, ms);
+    return granted;
 }
 
 /* Extracts and logs the final text (the type=text blocks) from a content[]. */

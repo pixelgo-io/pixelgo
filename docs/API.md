@@ -82,7 +82,7 @@ a client must not rely on it until its status changes.
 | GET | `/api/history` | `application/json; charset=utf-8` | 131072 | implemented |
 | POST | `/api/history/reset` | `application/json; charset=utf-8` | 4096 | implemented |
 | GET | `/api/limits` | `application/json; charset=utf-8` | 4096 | implemented |
-| GET | `/api/metrics` | `application/json; charset=utf-8` | 16384 | implemented |
+| GET | `/api/metrics` | `application/json; charset=utf-8` | 65536 | implemented |
 | GET | `/api/flows` | `application/json; charset=utf-8` | 8192 | implemented |
 | POST | `/api/flows` | `application/json; charset=utf-8` | 4096 | implemented |
 | POST | `/api/flow/diagram` | `application/json; charset=utf-8` | 16384 | implemented |
@@ -284,24 +284,84 @@ there is no history here, by design.
     - `repeated_calls` — the same tool with the same input, seen again within
       the last 16 calls of that agent. This is what a loop looks like in
       numbers.
+    - `tool_ms` — wall time spent inside tool calls, in milliseconds. Not the
+      run's duration: an agent waiting on the provider, or on somebody to
+      approve something, is not counted. This is time spent doing, and
+      comparing it against how long a run has actually taken is how a slow
+      tool is told apart from a slow model.
+    - `approval_waits` — times an agent stopped to ask a person.
+    - `approvals_denied` — of those, the ones that came back refused. This
+      includes the case where there was nobody to ask: an agent configured to
+      need approval is denied rather than let through when neither the browser
+      nor a terminal is available. Correct, and otherwise invisible.
+    - `approval_wait_ms` — wall time spent waiting for answers. An agent
+      blocked on a decision nobody is making looks, from outside, exactly like
+      an agent doing slow work: no errors, no refusals, and the clock running.
+      These three are what tell the two apart.
   - `agents_dropped` (number) — agents that asked for a per-agent slot and did
     not get one. Their calls are in `totals`. A breakdown that does not add up
     says so here rather than looking like a counting error.
   - `agent_slots` (number) — how many agents are tracked separately.
-  - `agents` — array, at most `agent_slots` long: `id` (string) plus the same
-    four counters for that agent.
+  - `agents` — array, at most `agent_slots` long: `id` (string) plus
+    `tool_calls`, `tool_errors`, `sandbox_refusals`, `repeated_calls`,
+    `tool_ms`, `approval_waits`, `approvals_denied` and `approval_wait_ms`
+    for that agent.
+  - `tools_dropped` (number) — tools that asked for a slot and did not get one,
+    same meaning as `agents_dropped`.
+  - `tool_slots` (number) — how many tools are tracked separately.
+  - `tools` — array, at most `tool_slots` long. The same calls as `agents`,
+    counted by tool instead: `name` (string), `calls`, `errors`, `tool_ms`.
+    The two breakdowns answer different questions — `agents` says which part of
+    a graph is in trouble, `tools` says what kind. Twenty `run_command` errors
+    is a build that will not build; twenty `read_file` errors is an agent
+    looking for something that is not there.
+  - `usage` — tokens and cost, or `null`. See below.
 
-The response size cannot grow with the number of agents, which is why
-`agents_dropped` exists. `totals` may read slightly ahead of the sum of
-`agents` in a snapshot taken while work is happening: the totals are read
-first, so the breakdown lags and never exceeds.
+The response size cannot grow with how much work has happened, which is why
+`agents_dropped` and `tools_dropped` exist. `totals` may read slightly ahead of
+the sum of `agents` in a snapshot taken while work is happening: the totals are
+read first, so the breakdown lags and never exceeds.
 
 Not thresholds and not alerting. What counts as abnormal is a judgement, and it
 belongs to whatever polls this.
 
-Token usage and cost are **not** here yet: they are written to
-`<agent_dir>/_usage.json` and are still only readable by being the
-orchestrator. See issue #48.
+#### `usage`: tokens and cost
+
+These are keyed differently from everything above. The counters live in shared
+memory and are keyed by agent id; usage is written to `<agent_dir>/_usage.json`
+and is keyed by workspace *and* agent. Two workspaces may hold agents with the
+same id, and the counters cannot tell them apart, so presenting the two as one
+list would mean inventing a join that does not exist.
+
+So usage is reported only when the caller names a workspace:
+
+- `GET /api/metrics` — `usage` is `null`. Not absent and not empty: "you did
+  not ask" and "there is none" are different answers, and a watcher polling a
+  rising bill needs to know which one it got.
+- `GET /api/metrics?ws=<name>` — `usage` is an object:
+  - `workspace` (string) — the workspace named.
+  - `error` (string) — present **instead of** the fields below when there is no
+    such workspace. The counters above are still valid in that case, so the
+    route answers `200` and says so in the field rather than failing.
+  - `agents_reporting` (number) — how many agents had a `_usage.json`.
+  - `agents_in_workspace` (number) — how many agents the workspace has. An
+    agent that has not run yet has no file and is skipped, so these two differ
+    and the difference is meaningful: it is the count of agents that have not
+    run, which is not the same as agents that ran and cost nothing.
+  - `totals` — `input_tokens`, `output_tokens`, `cache_write_tokens`,
+    `cache_read_tokens`, `cost_micro_usd`, summed over the agents reporting.
+  - `agents` — array: `id`, `provider`, `model`, and the same five numbers for
+    that agent.
+
+Cost is in micro-dollars (1 USD = 1,000,000), as integers, because summing
+floating-point cents across a graph loses money that then has to be explained.
+
+Cache tokens are **not** included in `input_tokens`: providers report and price
+them separately, so folding them in would misprice every cached request.
+
+Usage comes from disk, written at the end of each agent's loop. It therefore
+lags the counters above, which are updated as calls happen. Within a run, a
+tool call appears in `totals` before its tokens appear in `usage`.
 
 ### `GET /api/flows`
 

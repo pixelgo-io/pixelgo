@@ -24,6 +24,10 @@ typedef struct {
     long tool_errors;
     long sandbox_refusals;
     long repeated_calls;
+    long tool_ms;
+    long approval_waits;
+    long approvals_denied;
+    long approval_wait_ms;
 
     /* The recent call hashes, as a ring. `next` is where the following hash
        goes. Not atomic as a whole: two processes writing the ring of the SAME
@@ -35,6 +39,17 @@ typedef struct {
     int                next;
 } slot_t;
 
+/* One tool's slot. Claimed the same way as an agent's, and for the same
+   reason: two job children can arrive at the same moment. */
+typedef struct {
+    int  taken;
+    char name[METRICS_TOOL_NAME_MAX];
+
+    long calls;
+    long errors;
+    long tool_ms;
+} tool_slot_t;
+
 typedef struct {
     long started_unix;
 
@@ -42,7 +57,12 @@ typedef struct {
     long tool_errors;
     long sandbox_refusals;
     long repeated_calls;
+    long tool_ms;
+    long approval_waits;
+    long approvals_denied;
+    long approval_wait_ms;
     long agents_dropped;
+    long tools_dropped;
 
     /*
      * The per-agent table.
@@ -54,6 +74,9 @@ typedef struct {
      * which is harmless - it is one snapshot early.
      */
     slot_t agents[METRICS_MAX_AGENTS];
+
+    /* The per-tool table. Same claiming rules as the agent table above. */
+    tool_slot_t tools[METRICS_MAX_TOOLS];
 } metrics_block_t;
 
 static metrics_block_t *g_block = NULL;
@@ -136,6 +159,36 @@ static slot_t *slot_for(const char *agent_id) {
     return NULL;
 }
 
+/*
+ * Finds this tool's slot, claiming a free one if it has none.
+ *
+ * The same shape as slot_for, deliberately: two tables with the same rules are
+ * easier to trust than one clever table that holds both.
+ */
+static tool_slot_t *tool_slot_for(const char *name) {
+    if (!g_block || !name || !*name) return NULL;
+
+    for (int i = 0; i < METRICS_MAX_TOOLS; i++) {
+        if (__atomic_load_n(&g_block->tools[i].taken, __ATOMIC_ACQUIRE) &&
+            strncmp(g_block->tools[i].name, name, METRICS_TOOL_NAME_MAX - 1) == 0) {
+            return &g_block->tools[i];
+        }
+    }
+    for (int i = 0; i < METRICS_MAX_TOOLS; i++) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&g_block->tools[i].taken, &expected, 1,
+                                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            snprintf(g_block->tools[i].name, METRICS_TOOL_NAME_MAX, "%s", name);
+            return &g_block->tools[i];
+        }
+        if (strncmp(g_block->tools[i].name, name, METRICS_TOOL_NAME_MAX - 1) == 0) {
+            return &g_block->tools[i];
+        }
+    }
+    __atomic_fetch_add(&g_block->tools_dropped, 1, __ATOMIC_RELAXED);
+    return NULL;
+}
+
 /* Records the hash and says whether it was already there. */
 static int seen_recently(slot_t *s, unsigned long long h) {
     int found = 0;
@@ -150,16 +203,31 @@ static int seen_recently(slot_t *s, unsigned long long h) {
     return found;
 }
 
-void metrics_tool_call(const char *agent_id, int ok, unsigned long long call_hash) {
+void metrics_tool_call(const char *agent_id, const char *tool_name, int ok,
+                       unsigned long long call_hash, long duration_ms) {
     if (!g_block) return;
+
+    /* A negative duration would mean the clock went backwards between the two
+       readings. Dropped rather than subtracted, because a total that can go
+       down is worse than one that is occasionally short. */
+    if (duration_ms < 0) duration_ms = 0;
 
     __atomic_fetch_add(&g_block->tool_calls, 1, __ATOMIC_RELAXED);
     if (!ok) __atomic_fetch_add(&g_block->tool_errors, 1, __ATOMIC_RELAXED);
+    if (duration_ms) __atomic_fetch_add(&g_block->tool_ms, duration_ms, __ATOMIC_RELAXED);
 
     slot_t *s = slot_for(agent_id);
     if (s) {
         __atomic_fetch_add(&s->tool_calls, 1, __ATOMIC_RELAXED);
         if (!ok) __atomic_fetch_add(&s->tool_errors, 1, __ATOMIC_RELAXED);
+        if (duration_ms) __atomic_fetch_add(&s->tool_ms, duration_ms, __ATOMIC_RELAXED);
+    }
+
+    tool_slot_t *t = tool_slot_for(tool_name);
+    if (t) {
+        __atomic_fetch_add(&t->calls, 1, __ATOMIC_RELAXED);
+        if (!ok) __atomic_fetch_add(&t->errors, 1, __ATOMIC_RELAXED);
+        if (duration_ms) __atomic_fetch_add(&t->tool_ms, duration_ms, __ATOMIC_RELAXED);
     }
 
     /* A hash of zero means the caller had nothing to hash. Skipped rather than
@@ -167,6 +235,24 @@ void metrics_tool_call(const char *agent_id, int ok, unsigned long long call_has
     if (call_hash && s && seen_recently(s, call_hash)) {
         __atomic_fetch_add(&g_block->repeated_calls, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&s->repeated_calls, 1, __ATOMIC_RELAXED);
+    }
+}
+
+void metrics_approval_wait(const char *agent_id, int granted, long duration_ms) {
+    if (!g_block) return;
+    if (duration_ms < 0) duration_ms = 0;
+
+    __atomic_fetch_add(&g_block->approval_waits, 1, __ATOMIC_RELAXED);
+    if (!granted) __atomic_fetch_add(&g_block->approvals_denied, 1, __ATOMIC_RELAXED);
+    if (duration_ms)
+        __atomic_fetch_add(&g_block->approval_wait_ms, duration_ms, __ATOMIC_RELAXED);
+
+    slot_t *s = slot_for(agent_id);
+    if (s) {
+        __atomic_fetch_add(&s->approval_waits, 1, __ATOMIC_RELAXED);
+        if (!granted) __atomic_fetch_add(&s->approvals_denied, 1, __ATOMIC_RELAXED);
+        if (duration_ms)
+            __atomic_fetch_add(&s->approval_wait_ms, duration_ms, __ATOMIC_RELAXED);
     }
 }
 
@@ -193,7 +279,14 @@ void metrics_read(metrics_snapshot_t *out) {
     out->tool_errors = __atomic_load_n(&g_block->tool_errors, __ATOMIC_RELAXED);
     out->sandbox_refusals = __atomic_load_n(&g_block->sandbox_refusals, __ATOMIC_RELAXED);
     out->repeated_calls = __atomic_load_n(&g_block->repeated_calls, __ATOMIC_RELAXED);
+    out->tool_ms = __atomic_load_n(&g_block->tool_ms, __ATOMIC_RELAXED);
+    out->approval_waits = __atomic_load_n(&g_block->approval_waits, __ATOMIC_RELAXED);
+    out->approvals_denied =
+        __atomic_load_n(&g_block->approvals_denied, __ATOMIC_RELAXED);
+    out->approval_wait_ms =
+        __atomic_load_n(&g_block->approval_wait_ms, __ATOMIC_RELAXED);
     out->agents_dropped = __atomic_load_n(&g_block->agents_dropped, __ATOMIC_RELAXED);
+    out->tools_dropped = __atomic_load_n(&g_block->tools_dropped, __ATOMIC_RELAXED);
 
     /*
      * The totals are read before the breakdown, so a snapshot taken while work
@@ -212,6 +305,23 @@ void metrics_read(metrics_snapshot_t *out) {
             __atomic_load_n(&g_block->agents[i].sandbox_refusals, __ATOMIC_RELAXED);
         a->repeated_calls =
             __atomic_load_n(&g_block->agents[i].repeated_calls, __ATOMIC_RELAXED);
+        a->tool_ms = __atomic_load_n(&g_block->agents[i].tool_ms, __ATOMIC_RELAXED);
+        a->approval_waits =
+            __atomic_load_n(&g_block->agents[i].approval_waits, __ATOMIC_RELAXED);
+        a->approvals_denied =
+            __atomic_load_n(&g_block->agents[i].approvals_denied, __ATOMIC_RELAXED);
+        a->approval_wait_ms =
+            __atomic_load_n(&g_block->agents[i].approval_wait_ms, __ATOMIC_RELAXED);
         out->agent_count++;
+    }
+
+    for (int i = 0; i < METRICS_MAX_TOOLS; i++) {
+        if (!__atomic_load_n(&g_block->tools[i].taken, __ATOMIC_ACQUIRE)) continue;
+        metrics_tool_t *t = &out->tools[out->tool_count];
+        snprintf(t->name, sizeof(t->name), "%s", g_block->tools[i].name);
+        t->calls = __atomic_load_n(&g_block->tools[i].calls, __ATOMIC_RELAXED);
+        t->errors = __atomic_load_n(&g_block->tools[i].errors, __ATOMIC_RELAXED);
+        t->tool_ms = __atomic_load_n(&g_block->tools[i].tool_ms, __ATOMIC_RELAXED);
+        out->tool_count++;
     }
 }

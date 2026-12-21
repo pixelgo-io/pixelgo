@@ -75,6 +75,24 @@ void usage_format_cost(long cost_micro_usd, char *out, size_t out_size);
 long usage_cost_if_all_on(llm_provider_id_t provider, const char *model,
                           long input_tokens, long output_tokens);
 
+/*
+ * Reads an agent's usage from <agent_dir>/_usage.json. Returns 1 if the file
+ * existed and parsed, 0 otherwise - a missing file is the normal case for an
+ * agent that has not run yet, not an error.
+ *
+ * WHY it lives here and takes a directory rather than an agent_t: two callers
+ * need it, and they do not hold the same thing. The orchestrator has agents;
+ * the API route has a workspace it loaded for one request. A second copy of
+ * this parser would drift from the first the next time a field is added to
+ * _usage.json, and the symptom would be a cost report and a route disagreeing
+ * about the bill.
+ *
+ * `model` and `provider` are optional: pass NULL for either.
+ */
+int usage_read_dir(const char *agent_dir, usage_t *out,
+                   char *model, size_t model_size,
+                   llm_provider_id_t *provider);
+
 /* The name of the pricing table used (for transparency - prices change). */
 const char *usage_pricing_note(void);
 
