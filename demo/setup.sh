@@ -16,7 +16,7 @@
 set -e
 
 WS=demo
-MODEL="${PIXELGO_MODEL:-claude-sonnet-4-5}"
+MODEL="${PIXELGO_MODEL:-claude-sonnet-5-5}"
 
 cd "$(dirname "$0")/.."   # project root
 

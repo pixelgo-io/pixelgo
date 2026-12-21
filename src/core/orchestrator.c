@@ -101,43 +101,13 @@ static void build_input(workspace_t *ws, const flow_graph_t *g,
     }
 }
 
-/* Reads an agent's usage from <dir>/_usage.json. Returns 1 if it exists. */
+/*
+ * Reads an agent's usage. The parsing lives in usage.c so the API route and
+ * this report cannot disagree about what is in the file - see usage.h.
+ */
 static int read_agent_usage(const agent_t *a, usage_t *out, char *model, size_t model_size,
                             llm_provider_id_t *provider) {
-    char path[MAX_PATH_LEN + 24];
-    snprintf(path, sizeof(path), "%s/_usage.json", a->dir);
-
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-
-    char buf[1024];
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    buf[n] = 0;
-    fclose(f);
-
-    cJSON *o = cJSON_Parse(buf);
-    if (!o) return 0;
-
-    cJSON *in   = cJSON_GetObjectItemCaseSensitive(o, "input_tokens");
-    cJSON *out_ = cJSON_GetObjectItemCaseSensitive(o, "output_tokens");
-    cJSON *cw   = cJSON_GetObjectItemCaseSensitive(o, "cache_write_tokens");
-    cJSON *cr   = cJSON_GetObjectItemCaseSensitive(o, "cache_read_tokens");
-    cJSON *cost = cJSON_GetObjectItemCaseSensitive(o, "cost_micro_usd");
-
-    out->input_tokens       = cJSON_IsNumber(in)   ? (long)in->valuedouble   : 0;
-    out->output_tokens      = cJSON_IsNumber(out_) ? (long)out_->valuedouble : 0;
-    out->cache_write_tokens = cJSON_IsNumber(cw)   ? (long)cw->valuedouble   : 0;
-    out->cache_read_tokens  = cJSON_IsNumber(cr)   ? (long)cr->valuedouble   : 0;
-    out->cost_micro_usd     = cJSON_IsNumber(cost) ? (long)cost->valuedouble : 0;
-
-    if (model && model_size) json_get_string(o, "model", model, model_size);
-    if (provider) {
-        char p[32];
-        if (json_get_string(o, "provider", p, sizeof(p)))
-            *provider = provider_from_string(p);
-    }
-    cJSON_Delete(o);
-    return 1;
+    return usage_read_dir(a->dir, out, model, model_size, provider);
 }
 
 /*
