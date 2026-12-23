@@ -25,6 +25,17 @@
 int ai_loop_max_iterations(void);
 
 /*
+ * The limit that applies to THIS agent: its own value if it has one, the
+ * global otherwise.
+ *
+ * `from_agent`, when not NULL, is set to 1 if the agent's own setting won and
+ * 0 if it inherited. The caller needs that to log advice that is actually
+ * true - telling somebody to raise PIXELGO_MAX_ITERATIONS is wrong for an
+ * agent that has a number of its own.
+ */
+int ai_loop_max_iterations_for(const agent_t *agent, int *from_agent);
+
+/*
  * Runs the full loop of an AI agent for a given task/message.
  *
  * persist_history:

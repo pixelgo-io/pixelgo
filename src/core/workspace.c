@@ -161,6 +161,13 @@ int workspace_save(workspace_t *ws) {
              * "not specified" on the next load - exactly the ambiguity this
              * three-state design exists to avoid.
              */
+            /* Written only when set, so a workspace saved by a version
+               that does not know the key stays loadable, and an unset agent
+               keeps inheriting the global rather than being pinned to
+               whatever the default was on the day it was saved. */
+            if (a->cfg.ai.max_iterations > 0)
+                fprintf(f, "max_iterations=%d\n", a->cfg.ai.max_iterations);
+
             if (a->cfg.ai.approve_data_threshold_bytes == 0) {
                 fprintf(f, "data_approve_threshold=off\n");
             } else if (a->cfg.ai.approve_data_threshold_bytes > 0) {
@@ -361,6 +368,20 @@ int workspace_load(workspace_t *ws, const char *root_dir) {
             }
             else if (strcmp(key, "approval") == 0)
                 current->cfg.ai.approval_count = split(val, ',', current->cfg.ai.approval_tools, MAX_TOOLS);
+            else if (strcmp(key, "max_iterations") == 0) {
+                /* A value that is not a positive number is ignored, leaving
+                   the 0 ("not specified") default from the [agent] reset in
+                   place - the agent inherits the global instead of being
+                   given a number nobody meant. */
+                char *end = NULL;
+                long v = strtol(val, &end, 10);
+                if (end != val && v > 0)
+                    current->cfg.ai.max_iterations = (int)(v > 500 ? 500 : v);
+                else
+                    fprintf(stderr, "Warning: agent '%s' has max_iterations='%s', "
+                            "which is not a positive number - inheriting the "
+                            "global limit instead\n", current->id, val);
+            }
             else if (strcmp(key, "data_approve_threshold") == 0) {
                 /* "500KB", "2MB", raw bytes, or "off" - same parser used by
                    the CLI flag and PIXELGO_DATA_THRESHOLD, so all three

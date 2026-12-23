@@ -40,6 +40,11 @@ static void print_usage(void) {
         "                                          PIXELGO_CACHE_MODE if set, otherwise \"auto\" (caches when\n"
         "                                          a second request is likely: the agent has tools, or an\n"
         "                                          `agent chat` already has history)\n"
+        "                   --max-iterations <n>: how many times this agent's loop may go round before\n"
+        "                                         it is stopped. No flag inherits PIXELGO_MAX_ITERATIONS,\n"
+        "                                         which falls back to the built-in default. A node that\n"
+        "                                         writes one answer needs about 2; one that builds and\n"
+        "                                         fixes may need 30.\n"
         "                   --data-threshold <size>: ask you before a request over this size is sent to the\n"
         "                                            provider, e.g. \"500KB\", \"2MB\", or \"off\" to explicitly\n"
         "                                            disable it for this agent. Default: inherits\n"
@@ -181,7 +186,8 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
                              const char *allowlist_csv,
                              const char *approval_csv,
                              const char *data_threshold_str,
-                             const char *cache_str) {
+                             const char *cache_str,
+                             const char *max_iterations_str) {
     char ws_path[MAX_PATH_LEN];
     snprintf(ws_path, MAX_PATH_LEN, "%s/%s", BASE_DIR, ws_name);
 
@@ -253,6 +259,22 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
      * being silently disabled - see agent.h for the full three-state
      * semantics (-1 / 0 / >0).
      */
+    /* 0 = not specified: the agent inherits PIXELGO_MAX_ITERATIONS, which
+       falls back to the compiled-in default. */
+    agent.cfg.ai.max_iterations = 0;
+    if (max_iterations_str && max_iterations_str[0]) {
+        char *end = NULL;
+        long v = strtol(max_iterations_str, &end, 10);
+        if (end != max_iterations_str && v > 0) {
+            agent.cfg.ai.max_iterations = (int)(v > 500 ? 500 : v);
+        } else {
+            fprintf(stderr,
+                    "Warning: could not parse --max-iterations '%s', ignoring - "
+                    "this agent will inherit the global limit (expected a "
+                    "positive number)\n", max_iterations_str);
+        }
+    }
+
     agent.cfg.ai.approve_data_threshold_bytes = -1;
     if (data_threshold_str && data_threshold_str[0]) {
         long bytes = 0;
@@ -597,6 +619,7 @@ int main(int argc, char **argv) {
                 const char *approve = NULL;
                 const char *data_threshold = NULL;
                 const char *cache = NULL;
+                const char *max_iterations = NULL;
                 for (int i = 10; i < argc; i++) {
                     if (strcmp(argv[i], "--approve") == 0 && i + 1 < argc) {
                         approve = argv[++i];
@@ -604,12 +627,15 @@ int main(int argc, char **argv) {
                         data_threshold = argv[++i];
                     } else if (strcmp(argv[i], "--cache") == 0 && i + 1 < argc) {
                         cache = argv[++i];
+                    } else if (strcmp(argv[i], "--max-iterations") == 0 && i + 1 < argc) {
+                        max_iterations = argv[++i];
                     } else if (!allow) {
                         allow = argv[i];
                     }
                 }
                 return cmd_agent_add_ai(argv[4], argv[5], argv[6], argv[7], argv[8],
-                                        argv[9], allow, approve, data_threshold, cache);
+                                        argv[9], allow, approve, data_threshold, cache,
+                                        max_iterations);
             }
         }
         if (strcmp(argv[2], "run") == 0 && argc >= 5) {

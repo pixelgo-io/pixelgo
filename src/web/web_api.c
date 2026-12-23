@@ -228,6 +228,17 @@ static void route_agent_create(const http_req_t *req, http_res_t *res) {
                 agent.cfg.ai.tool_count++;
             }
         }
+        /*
+         * How many times this agent's loop may go round. Absent or not a
+         * positive number leaves the field at 0, which means the agent
+         * inherits the global - the same rule the CLI flag follows.
+         */
+        cJSON *mi = cJSON_GetObjectItemCaseSensitive(root, "max_iterations");
+        if (cJSON_IsNumber(mi) && mi->valuedouble >= 1) {
+            int v = (int)mi->valuedouble;
+            agent.cfg.ai.max_iterations = v > 500 ? 500 : v;
+        }
+
         /* allowlist for run_command */
         cJSON *allow = cJSON_GetObjectItemCaseSensitive(root, "allowlist");
         if (cJSON_IsArray(allow)) {

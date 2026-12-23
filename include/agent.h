@@ -102,6 +102,30 @@ typedef struct {
     char approval_tools[MAX_TOOLS][MAX_STR];
     int  approval_count;
 
+    /*
+     * How many times this agent's loop may go round before it is stopped.
+     *
+     *   0 (the zero-initialized default) -> not specified for this agent;
+     *        inherits PIXELGO_MAX_ITERATIONS, which in turn falls back to
+     *        AI_LOOP_MAX_ITERATIONS. Same "explicit wins, missing inherits"
+     *        rule as approve_data_threshold_bytes and cache_mode below.
+     *   >0 -> this agent's limit, whatever the global says.
+     *
+     * TWO states here, where the data threshold has three and cache_mode has
+     * four. There is no "explicitly off": an agent allowed zero iterations
+     * does nothing, and an agent allowed unlimited iterations turns a stuck
+     * model into an unbounded bill. Neither is a setting anybody wants, so
+     * neither is spellable.
+     *
+     * WHY per agent at all: a node that writes one piece of text needs about
+     * two iterations; a node that builds, reads the errors and fixes them may
+     * need thirty. One number for both is either too high to bound the first
+     * or too low to let the second finish, and in practice it gets set for the
+     * second - which means the first can still run forty times, each one
+     * resending a conversation that keeps growing.
+     */
+    int max_iterations;
+
     /* ===== DATA REQUEST APPROVAL GATEWAY (NEW) ===== */
     /*
      * approve_data_threshold_bytes: THREE states, not two -
