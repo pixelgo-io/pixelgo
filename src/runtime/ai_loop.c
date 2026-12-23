@@ -424,7 +424,8 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
        tool_use -> result -> tool_use -> ... -> final response). */
     usage_t total_usage = {0};
 
-    const int max_iterations = ai_loop_max_iterations();
+    int limit_from_agent = 0;
+    const int max_iterations = ai_loop_max_iterations_for(agent, &limit_from_agent);
 
     /* One retry, once per run: if compacting hard did not help either, the
        problem is not the history and looping would only burn iterations. */
@@ -769,8 +770,10 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
     if (rc != 0 && !shutdown_stop)
         LOG_E("ai_loop: agent=%s stopped without a final response "
               "(provider error, or the %d-iteration limit was reached - "
-              "raise it with PIXELGO_MAX_ITERATIONS)",
-              agent->id, max_iterations);
+              "raise it with %s)",
+              agent->id, max_iterations,
+              limit_from_agent ? "this agent's own max_iterations"
+                               : "PIXELGO_MAX_ITERATIONS");
 
     /* We report usage: how many tokens, how much it cost. This is the number that
        supports the argument "the cheap model does the volume, the expensive one only
@@ -840,6 +843,20 @@ int ai_loop_max_iterations(void) {
     }
     if (v > 500) v = 500;
     return (int)v;
+}
+
+int ai_loop_max_iterations_for(const agent_t *agent, int *from_agent) {
+    if (agent && agent->cfg.ai.max_iterations > 0) {
+        if (from_agent) *from_agent = 1;
+        int v = agent->cfg.ai.max_iterations;
+        /* Same ceiling as the environment variable. A per-agent setting is
+           not a way around the limit that exists so a stuck model cannot run
+           forever. */
+        if (v > 500) v = 500;
+        return v;
+    }
+    if (from_agent) *from_agent = 0;
+    return ai_loop_max_iterations();
 }
 
 int ai_loop_run(agent_t *agent, const char *task) {
