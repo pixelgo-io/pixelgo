@@ -1,4 +1,5 @@
 #include "orchestrator.h"
+#include "tools.h"
 #include "history.h"
 #include "agent_run.h"
 #include "shutdown.h"
@@ -94,6 +95,9 @@ static int node_index(const flow_graph_t *g, const char *id) {
    finished[n][p] = p has finished, and n has not run since. */
 typedef struct {
     char finished[FLOW_MAX_NODES][FLOW_MAX_NODES];
+    /* outside[n] = what n writes may repeat text from the web: it can fetch, or
+       it was given something written by a node of which this is true */
+    char outside[FLOW_MAX_NODES];
 } arrivals_t;
 
 static int has_arrived(const arrivals_t *arr, const flow_graph_t *g,
@@ -123,7 +127,7 @@ static int must_wait(const arrivals_t *arr, const flow_graph_t *g, const char *n
    ran. The others are left out: their _output.txt is either one this node was
    already given, or left over from an earlier run of the graph. When there are
    several we label them, so the merger knows who said what. */
-static void build_input(workspace_t *ws, const flow_graph_t *g, const arrivals_t *arr,
+static void build_input(workspace_t *ws, const flow_graph_t *g, arrivals_t *arr,
                         const char *node, char *out, size_t out_size) {
     out[0] = 0;
     size_t off = 0;
@@ -137,6 +141,26 @@ static void build_input(workspace_t *ws, const flow_graph_t *g, const arrivals_t
             if (has_arrived(arr, g, node, all[i]))
                 snprintf(preds[npred++], MAX_STR, "%s", all[i]);
     }
+
+    /*
+     * Text from the web keeps its label however many nodes it goes through. A
+     * summary of a hostile page is still that page's words, and a node that
+     * passes it on would otherwise make it look like our own work. The label is
+     * written here and not asked of the agents: an agent that was talked into
+     * something would leave it out.
+     */
+    int outside = 0;
+    for (int i = 0; i < npred; i++) {
+        int p = node_index(g, preds[i]);
+        if (p >= 0 && arr->outside[p]) outside = 1;
+    }
+    if (outside) {
+        int n = snprintf(out, out_size, "%s\n\n", ORCH_OUTSIDE_LABEL);
+        if (n > 0 && (size_t)n < out_size) off = (size_t)n;
+        int self = node_index(g, node);
+        if (self >= 0) arr->outside[self] = 1;
+    }
+    size_t label = off;
 
     for (int i = 0; i < npred; i++) {
         agent_t *pa = workspace_find_agent(ws, preds[i]);
@@ -156,6 +180,7 @@ static void build_input(workspace_t *ws, const flow_graph_t *g, const arrivals_t
         off += (size_t)n;
         if (off >= out_size - 1) break;
     }
+    if (off == label) out[0] = 0;   /* nobody wrote anything: no message at all */
 }
 
 const char *orch_node_task(char *out, size_t out_size, const char *initial_task,
@@ -308,6 +333,10 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
 
     arrivals_t arr;
     memset(&arr, 0, sizeof(arr));
+    for (int i = 0; i < g->node_count; i++) {
+        agent_t *a = workspace_find_agent(ws, g->nodes[i]);
+        arr.outside[i] = a && agent_has_tool(a, "fetch");
+    }
 
     /* what each node had used by the end of its previous visit: the files hold
        the sum, and the event for a visit reports that visit alone */

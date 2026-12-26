@@ -300,7 +300,7 @@ static void test_what_comes_back(void) {
     section("what comes back");
     agent_t a = reader();
     const tool_result_t *r = get(&a, "/big");
-    ok("a long page is cut, and says so", r->ok && says(r, "Only the beginning"));
+    ok("a long page is cut, and says so", r->ok && says(r, "Only the beginning of the text"));
     ok("within the tool's limit", strlen(r->output) < TOOL_RESULT_MAX);
     ok("and starts at its start", says(r, "line 0 of a long page"));
     ok("an image is refused", !get(&a, "/image")->ok);
