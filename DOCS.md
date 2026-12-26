@@ -250,6 +250,21 @@ edge worker_c -> merger
 `merger` runs only after all 3 workers have finished, and receives everyone's
 outputs.
 
+A node does not wait for a predecessor that can only run after it. That is the
+way back into a loop, not a second input:
+
+```
+edge planner  -> coder
+edge coder    -> reviewer
+edge reviewer -> coder when NEEDS_FIX
+```
+
+The first time, `coder` starts as soon as `planner` is done. The second time it
+starts after `reviewer`, and receives only what `reviewer` wrote.
+
+If a node has only conditional edges and its output contains none of the markers,
+the graph stops there and the run is reported as failed.
+
 ### Loops
 
 They are allowed. A conditional edge can send execution back:

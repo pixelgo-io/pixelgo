@@ -20,8 +20,9 @@
  * Model: a "frontier" of nodes ready to run.
  *   - FAN-OUT: all nodes in the frontier run IN PARALLEL (one fork per node via
  *     agent_start), then we wait for all of them (synchronization barrier).
- *   - FAN-IN: a node with several predecessors enters the frontier only when ALL
- *     of its predecessors that are active in the current step have finished.
+ *   - FAN-IN: a node with several predecessors waits for each one that can
+ *     still run before it. One that can only run after it - the way back into a
+ *     loop - is not waited for.
  *   - Conditional edges are evaluated on each finished node's output, so loops
  *     (reviewer -> coder when NEEDS_FIX) remain possible.
  *
@@ -83,15 +84,59 @@ static int in_list(char list[][MAX_STR], int count, const char *id) {
     return 0;
 }
 
-/* A node's input = the outputs of its predecessors. On fan-in (several
-   predecessors) we label them, so the merger knows who said what. */
-static void build_input(workspace_t *ws, const flow_graph_t *g,
+static int node_index(const flow_graph_t *g, const char *id) {
+    for (int i = 0; i < g->node_count; i++)
+        if (strcmp(g->nodes[i], id) == 0) return i;
+    return -1;
+}
+
+/* Which nodes have finished since each node last started:
+   finished[n][p] = p has finished, and n has not run since. */
+typedef struct {
+    char finished[FLOW_MAX_NODES][FLOW_MAX_NODES];
+} arrivals_t;
+
+static int has_arrived(const arrivals_t *arr, const flow_graph_t *g,
+                       const char *node, const char *pred) {
+    int n = node_index(g, node), p = node_index(g, pred);
+    return n >= 0 && p >= 0 && arr->finished[n][p];
+}
+
+/* Must `node` wait? Yes if a predecessor has not finished yet and one of the
+   other nodes due to run could still lead to it. */
+static int must_wait(const arrivals_t *arr, const flow_graph_t *g, const char *node,
+                     char due[][MAX_STR], int due_count) {
+    char preds[FLOW_MAX_NODES][MAX_STR];
+    int npred = flow_predecessors(g, node, preds, FLOW_MAX_NODES);
+
+    for (int p = 0; p < npred; p++) {
+        if (has_arrived(arr, g, node, preds[p])) continue;
+        for (int d = 0; d < due_count; d++) {
+            if (strcmp(due[d], node) == 0) continue;
+            if (flow_can_reach(g, due[d], preds[p], node)) return 1;
+        }
+    }
+    return 0;
+}
+
+/* A node's input = the outputs of the predecessors that finished since it last
+   ran. The others are left out: their _output.txt is either one this node was
+   already given, or left over from an earlier run of the graph. When there are
+   several we label them, so the merger knows who said what. */
+static void build_input(workspace_t *ws, const flow_graph_t *g, const arrivals_t *arr,
                         const char *node, char *out, size_t out_size) {
     out[0] = 0;
     size_t off = 0;
 
     char preds[FLOW_MAX_NODES][MAX_STR];
-    int npred = flow_predecessors(g, node, preds, FLOW_MAX_NODES);
+    int npred = 0;
+    {
+        char all[FLOW_MAX_NODES][MAX_STR];
+        int nall = flow_predecessors(g, node, all, FLOW_MAX_NODES);
+        for (int i = 0; i < nall; i++)
+            if (has_arrived(arr, g, node, all[i]))
+                snprintf(preds[npred++], MAX_STR, "%s", all[i]);
+    }
 
     for (int i = 0; i < npred; i++) {
         agent_t *pa = workspace_find_agent(ws, preds[i]);
@@ -256,6 +301,16 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
     char visited[FLOW_MAX_NODES][MAX_STR];
     int visited_count = 0;
 
+    /* reached by an edge, still waiting for a predecessor; oldest first */
+    char waiting[MAX_FRONTIER][MAX_STR];
+    int waiting_count = 0;
+
+    arrivals_t arr;
+    memset(&arr, 0, sizeof(arr));
+
+    /* a node whose edges are all conditional and none matched */
+    char stuck[MAX_STR] = "";
+
     snprintf(frontier[frontier_count++], MAX_STR, "%s", g->entry);
     LOG_I("orch: starting the graph from '%s'", g->entry);
 
@@ -297,10 +352,13 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             clear_agent_input(a);
             if (step > 0) {
                 char input[16384];
-                build_input(ws, g, frontier[i], input, sizeof(input));
+                build_input(ws, g, &arr, frontier[i], input, sizeof(input));
                 if (input[0]) has_input = write_agent_input(a, input);
             }
             clear_agent_output(a);
+
+            int self = node_index(g, frontier[i]);
+            if (self >= 0) memset(arr.finished[self], 0, sizeof(arr.finished[self]));
 
             char task_text[16384];
             const char *base_task = orch_node_task(
@@ -350,9 +408,17 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
         for (int i = 0; i < frontier_count; i++)
             snprintf(completed[completed_count++], MAX_STR, "%s", frontier[i]);
 
-        /* --- compute the next candidates (fan-out + conditions) --- */
+        for (int i = 0; i < completed_count; i++) {
+            int p = node_index(g, completed[i]);
+            for (int n = 0; p >= 0 && n < g->node_count; n++) arr.finished[n][p] = 1;
+        }
+
+        /* --- compute the next candidates (fan-out + conditions). Those already
+           waiting come first, so the oldest is first in line. --- */
         char candidates[MAX_FRONTIER][MAX_STR];
         int cand_count = 0;
+        for (int i = 0; i < waiting_count; i++)
+            snprintf(candidates[cand_count++], MAX_STR, "%s", waiting[i]);
 
         for (int i = 0; i < completed_count; i++) {
             agent_t *a = workspace_find_agent(ws, completed[i]);
@@ -385,6 +451,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 }
 
                 if (has_edges && all_conditional) {
+                    snprintf(stuck, sizeof(stuck), "%s", completed[i]);
                     LOG_W("orch: node '%s' has ONLY conditional edges (%s), but "
                           "its output contains none of the markers.",
                           completed[i], expected);
@@ -421,26 +488,25 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             }
         }
 
-        /* --- FAN-IN: a candidate with several predecessors runs only when ALL of
-           its predecessors have finished in the current step. --- */
+        /* --- FAN-IN: a candidate waits while something else that is due to run
+           could still lead to one of its predecessors. --- */
         frontier_count = 0;
+        waiting_count = 0;
         for (int i = 0; i < cand_count; i++) {
-            char preds[FLOW_MAX_NODES][MAX_STR];
-            int npred = flow_predecessors(g, candidates[i], preds, FLOW_MAX_NODES);
-
-            int ready = 1;
-            if (npred > 1) {
-                int done = 0;
-                for (int p = 0; p < npred; p++)
-                    if (in_list(completed, completed_count, preds[p])) done++;
-                if (done < npred) {
-                    LOG_I("orch: '%s' waiting for fan-in (%d/%d predecessors ready)",
-                          candidates[i], done, npred);
-                    ready = 0;
-                }
-            }
-            if (ready && frontier_count < MAX_FRONTIER)
+            if (must_wait(&arr, g, candidates[i], candidates, cand_count)) {
+                LOG_I("orch: '%s' is waiting for another predecessor", candidates[i]);
+                snprintf(waiting[waiting_count++], MAX_STR, "%s", candidates[i]);
+            } else {
                 snprintf(frontier[frontier_count++], MAX_STR, "%s", candidates[i]);
+            }
+        }
+
+        /* Everyone is waiting for someone else, which happens when a loop has
+           two ways in. Let the first in line go; the others now wait for it. */
+        if (frontier_count == 0 && waiting_count > 0) {
+            snprintf(frontier[frontier_count++], MAX_STR, "%s", waiting[0]);
+            waiting_count--;
+            memmove(waiting[0], waiting[1], (size_t)waiting_count * MAX_STR);
         }
 
         if (frontier_count == 0) {
@@ -448,6 +514,16 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 LOG_I("orch: graph finished at END after %d steps", step + 1);
             else
                 LOG_I("orch: no applicable transition, stopping (dead end)");
+
+            /* Stopped halfway is not finished: saying OK here would report work
+               that was never done. A last node with no edges at all is fine. */
+            if (!reached_end && stuck[0]) {
+                char why[MAX_STR + 64];
+                snprintf(why, sizeof(why), "'%s' wrote none of the expected markers", stuck);
+                event_graph_failed(why);
+                report_costs(ws, g);
+                return -1;
+            }
 
             /* the cost total, for the final event */
             usage_t grand = {0};
@@ -466,6 +542,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
 
     LOG_E("orch: reached the limit of %d steps (possibly a loop that does not close)",
           ORCH_MAX_STEPS);
+    event_graph_failed("reached the limit of steps, the loop does not close");
     return -1;
 }
 
