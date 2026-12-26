@@ -1,4 +1,5 @@
 #include "http_server.h"
+#include "access.h"
 #include "jobs.h"
 #include "daemon.h"
 #include "shutdown.h"
@@ -188,6 +189,8 @@ static int parse_request(const char *raw, size_t raw_len, http_req_t *req,
 
     header_value(raw, hdr_end, "\r\nhost:",   req->host,   sizeof(req->host));
     header_value(raw, hdr_end, "\r\norigin:", req->origin, sizeof(req->origin));
+    header_value(raw, hdr_end, "\r\nauthorization:",
+                 req->authorization, sizeof(req->authorization));
 
     (void)raw_len;
     return 1;
@@ -369,6 +372,10 @@ static int read_request(int fd, http_req_t *req) {
 
     if (!have_header) return 0;
 
+    /* What we need from the headers has been copied out. They carry the access
+       code, and this process may go on to become an agent. */
+    memset(buf, 0, header_len);
+
     req->body = buf + header_len;   /* alias into the static buffer, no copy */
     if (content_length > 0) {
         if (content_length > max_body) content_length = max_body;
@@ -390,6 +397,8 @@ static const char *status_text(int status) {
         case 200: return "OK";
         case 201: return "Created";
         case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
         case 500: return "Internal Server Error";
@@ -798,7 +807,11 @@ int http_serve(int port, http_handler_fn handler) {
     }
 
     LOG_I("http: server started at http://127.0.0.1:%d", port);
-    printf("\n  Web interface: http://127.0.0.1:%d\n", port);
+    if (access_announce(port) != 0) {
+        close(srv);
+        if (usrv >= 0) { close(usrv); unlink(sock_path); }
+        return -1;
+    }
     if (usrv >= 0) {
         LOG_I("http: also listening on the unix socket '%s'", sock_path);
         printf("  API socket:    %s\n", sock_path);
@@ -894,10 +907,22 @@ int http_serve(int port, http_handler_fn handler) {
                      * Applying the rule here would mean guessing what Host a
                      * non-browser client ought to have sent.
                      */
+                    int has_code = access_allowed(&req);
+                    /* Before anything else runs in this process: from here it
+                       may fork an agent, which must not inherit the code. */
+                    access_forget(&req);
+
                     if (!on_unix && !http_origin_allowed(&req, port)) {
                         LOG_W("http: refused %s %s (Host='%s' Origin='%s')",
                               req.method, req.path, req.host, req.origin);
                         http_res_error(&res, 403, "forbidden: Host or Origin is not this server");
+                    } else if (!has_code) {
+                        /* Over the unix socket as well. Its 0600 mode keeps
+                           other users out, but the agents are this user. */
+                        LOG_W("http: refused %s %s (no valid access code)",
+                              req.method, req.path);
+                        http_res_error(&res, 401, "access code missing or wrong: "
+                                       "open the link pixelgo gave when it started");
                     } else {
                         handler(&req, &res);
                         if (res.status == 0)

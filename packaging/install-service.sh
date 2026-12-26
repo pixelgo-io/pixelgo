@@ -6,8 +6,8 @@
 #   ./packaging/install-service.sh            # install and start
 #   ./packaging/install-service.sh --uninstall
 #
-# Deliberately a USER service, not system-wide: pixelgo serves a web UI with no
-# authentication on 127.0.0.1, and the agents run with your permissions. There
+# Deliberately a USER service, not system-wide: pixelgo serves a web UI for one
+# person on 127.0.0.1, and the agents run with your permissions. There
 # is nothing to gain from running it as root, and plenty to lose.
 
 set -e
@@ -117,4 +117,4 @@ else
     echo "  stop:    systemctl --user stop pixelgo"
 fi
 
-echo "  web UI:  http://127.0.0.1:$PORT"
+echo "  web UI:  $BIN_DIR/pixelgo serve link   (shows the link to open)"

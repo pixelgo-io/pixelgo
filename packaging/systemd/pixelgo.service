@@ -23,7 +23,12 @@ EnvironmentFile=%h/.config/pixelgo/env
 Restart=on-failure
 RestartSec=5s
 
-# The web UI has no authentication and binds to 127.0.0.1 only. These limits
+# Where the server leaves the access link, since it has no terminal to print it
+# on: $XDG_RUNTIME_DIR/pixelgo, in memory, removed when the service stops.
+RuntimeDirectory=pixelgo
+RuntimeDirectoryMode=0700
+
+# The web UI binds to 127.0.0.1 only and needs the access link. These limits
 # reduce the blast radius if an agent runs something unexpected.
 NoNewPrivileges=true
 PrivateTmp=true

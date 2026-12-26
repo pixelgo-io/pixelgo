@@ -17,7 +17,7 @@
 
 /* Version of the contract in docs/API.md. Bump it when a route is added,
    removed, or changes its request or response in a way a client can see. */
-#define WEB_API_CONTRACT_VERSION 1
+#define WEB_API_CONTRACT_VERSION 2
 
 typedef void (*web_route_fn)(const http_req_t *req, http_res_t *res);
 
