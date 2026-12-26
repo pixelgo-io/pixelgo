@@ -112,10 +112,10 @@ void test_cost_matches_usage_table(void) {
     TEST_START("cost_matches_usage_table");
 
     /* Sanity check against the real pricing table (usage.c): Claude Sonnet
-       input is $3.00 / 1M tokens = 3,000,000 micro-USD / 1M tokens. */
+       5 input is $2.00 / 1M tokens = 2,000,000 micro-USD / 1M tokens. */
     long cost_1m = usage_cost_micro(LLM_PROVIDER_ANTHROPIC, "claude-sonnet-5",
                                     1000000, 0);
-    ASSERT(cost_1m == 3000000, "1M input tokens on claude-sonnet costs $3.00 (3,000,000 micro-USD)");
+    ASSERT(cost_1m == 2000000, "1M input tokens on claude-sonnet-5 costs $2.00 (2,000,000 micro-USD)");
 
     TEST_PASS;
 }

@@ -95,7 +95,7 @@ Three providers are supported. Each agent picks one.
 |---|---|---|---|
 | Anthropic (Claude) | `anthropic` | `ANTHROPIC_API_KEY` | `claude-sonnet-5`, `claude-opus-4-8` |
 | OpenAI (ChatGPT) | `openai` | `OPENAI_API_KEY` | `gpt-4o`, `gpt-4o-mini` |
-| Google (Gemini) | `gemini` | `GEMINI_API_KEY` | `gemini-2.0-flash`, `gemini-1.5-pro` |
+| Google (Gemini) | `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite`, `gemini-3.1-pro-preview` |
 
 ### How to add an agent on each provider
 
@@ -111,7 +111,7 @@ pixelgo agent add ai myws coder openai gpt-4o \
   "read_file,write_file,list_dir"
 
 # Gemini
-pixelgo agent add ai myws researcher gemini gemini-2.0-flash \
+pixelgo agent add ai myws researcher gemini gemini-3.5-flash-lite \
   "You are a researcher. You summarize quickly and concisely." \
   "read_file,list_dir"
 ```
@@ -402,13 +402,13 @@ pixelgo agent add ai analiza coordinator anthropic claude-sonnet-5 \
   "You split the analysis into 3 areas: security, performance, style. You describe what must be done in each." \
   "list_dir,read_file"
 
-pixelgo agent add ai analysis worker_a gemini gemini-2.0-flash \
+pixelgo agent add ai analysis worker_a gemini gemini-3.5-flash-lite \
   "You analyze ONLY the code security. You report vulnerabilities." "read_file,list_dir"
 
-pixelgo agent add ai analysis worker_b gemini gemini-2.0-flash \
+pixelgo agent add ai analysis worker_b gemini gemini-3.5-flash-lite \
   "You analyze ONLY performance. You report bottlenecks." "read_file,list_dir"
 
-pixelgo agent add ai analysis worker_c gemini gemini-2.0-flash \
+pixelgo agent add ai analysis worker_c gemini gemini-3.5-flash-lite \
   "You analyze ONLY style and readability." "read_file,list_dir"
 
 pixelgo agent add ai analysis merger anthropic claude-sonnet-5 \
@@ -441,7 +441,7 @@ edge reviewer -> END   when APPROVED
 ```bash
 pixelgo workspace create mixed
 
-pixelgo agent add ai mixed researcher gemini    gemini-2.0-flash "You are a researcher. You summarize quickly." "read_file,list_dir"
+pixelgo agent add ai mixed researcher gemini    gemini-3.5-flash-lite "You are a researcher. You summarize quickly." "read_file,list_dir"
 pixelgo agent add ai mixed architect  anthropic claude-sonnet-5  "You are an architect."                     "read_file"
 pixelgo agent add ai mixed coder      openai    gpt-4o           "You are a programmer."                     "read_file,write_file"
 pixelgo agent add ai mixed reviewer   anthropic claude-sonnet-5  "You check. NEEDS_FIX or APPROVED."         "read_file"
@@ -972,7 +972,7 @@ The orchestrator writes an **event journal** (`jobs/<id>.events`, JSONL format)
 as it runs:
 
 ```json
-{"t":"node_start","ms":0,"node":"coordinator","provider":"gemini","model":"gemini-2.0-flash"}
+{"t":"node_start","ms":0,"node":"coordinator","provider":"gemini","model":"gemini-3.5-flash-lite"}
 {"t":"node_done","ms":1004,"node":"coordinator","cost_micro_usd":18000,"duration_ms":1003}
 {"t":"edge_flow","ms":1004,"from":"coordinator","to":"w1","bytes":16,"condition":""}
 ```
@@ -1009,11 +1009,11 @@ After each graph run, you see:
 
 ```
 --- cost per agent ---
-  researcher       x1  gemini     gemini-2.0-flash   in=200000  out=5000   $0.0220
-  architect        x1  anthropic  claude-sonnet-4-5  in=10000   out=3000   $0.0750
---- total: in=210000 out=8000 cost=$0.0970 ---
---- if the whole graph had run on claude-sonnet-4-5: $0.7500 ---
---- SAVINGS: $0.6530 (88%) ---
+  researcher       x1  gemini     gemini-3.5-flash-lite   in=200000  out=5000   $0.0725
+  architect        x1  anthropic  claude-sonnet-5-5      in=10000   out=3000   $0.0500
+--- total: in=210000 out=8000 cost=$0.1225 ---
+--- if the whole graph had run on claude-sonnet-5-5: $0.5000 ---
+--- SAVINGS: $0.3775 (76%) ---
 ```
 
 `x1` is how many times the node ran; its numbers cover all of those visits.
@@ -1038,8 +1038,9 @@ run. The orchestrator totals them, so the total is every visit of this run.
 
 ### Pricing (`pricing.conf`)
 
-**Model prices change often.** The values in the code are a starting point, but
-you can override them without recompiling:
+**Model prices change often.** The code carries the prices of the current models,
+and `src/core/usage.c` says on which day they were read. You can override any of
+them without recompiling:
 
 ```bash
 cp pricing.conf.example pricing.conf
@@ -1047,15 +1048,22 @@ nano pricing.conf
 ```
 
 ```ini
-# provider  model_prefix  input_per_1M_usd  output_per_1M_usd
-anthropic   claude-sonnet     3.00   15.00
-gemini      gemini-2.0-flash  0.10    0.40
-openai      gpt-4o-mini       0.15    0.60
+# provider  model_prefix          input   output   [cached input]
+anthropic   claude-sonnet-5-6     2.00    10.00    0.10
+gemini      gemini-3.5-flash-lite 0.30     2.50
 ```
 
-Matching is done on **prefix**, so `claude-sonnet` also catches
-`claude-sonnet-4-5-20250929`. The **longest** prefix wins (`gpt-4o-mini` is not
-confused with `gpt-4o`).
+Prices are in USD per 1M tokens. The cached price is optional; without it, cached
+input is a tenth of the input price.
+
+A built-in price covers one model and its dated names, never another version:
+`claude-opus-5-9` does not get the price of `claude-opus-5`. A line in
+`pricing.conf` is a plain **prefix**, so `claude-opus` there covers every Opus
+model. The **longest** prefix wins.
+
+Some models charge more when one request carries a very long prompt (over 100K
+tokens on `claude-haiku-5-5`, 200K on `gemini-3.1-pro-preview`, 272K on OpenAI).
+That is not covered: such a request costs more than what is reported.
 
 If a model is not in the table, the displayed cost is **0** and you get a warning
 — we prefer to show nothing rather than a false number.
@@ -1147,7 +1155,7 @@ ANTHROPIC_API_KEY=another-key pixelgo serve
 | Google | aistudio.google.com/apikey | has a **free tier** — easiest for the first test |
 
 For a first test without paying: get a **Gemini** key (free), and use
-`provider=gemini`, `model=gemini-2.0-flash`.
+`provider=gemini`, `model=gemini-3.5-flash-lite`.
 
 ### Security
 
@@ -1425,7 +1433,7 @@ You can put several chat assistants, on different models, in the same workspace:
 ```bash
 pixelgo agent add ai chat claude anthropic claude-sonnet-5  "You are an assistant." ""
 pixelgo agent add ai chat gpt    openai    gpt-4o           "You are an assistant." ""
-pixelgo agent add ai chat gemini gemini    gemini-2.0-flash "You are an assistant." ""
+pixelgo agent add ai chat gemini gemini    gemini-3.5-flash-lite "You are an assistant." ""
 
 pixelgo agent run chat gpt "Same question, different model"
 ```

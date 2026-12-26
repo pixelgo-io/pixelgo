@@ -10,57 +10,111 @@
 /*
  * THE PRICING TABLE.
  *
- * CAREFUL: model prices CHANGE often. The values here are a reasonable starting
- * point, but they are NOT guaranteed to be current. Check them on the providers'
- * pricing pages.
+ * CAREFUL: model prices CHANGE often, and models are retired. These were read
+ * from the providers' own pages on 2026-12-26:
+ *   platform.claude.com/docs/en/about-claude/pricing
+ *   developers.openai.com/api/docs/pricing
+ *   ai.google.dev/gemini-api/docs/pricing
  *
- * You can override any price from a config file (pricing.conf), without
- * recompiling - see load_pricing_overrides(). This way you are not stuck with old
- * hardcoded prices.
+ * Any price can be overridden from pricing.conf, without recompiling - see
+ * load_pricing_overrides().
  *
  * The prices are in MICRO-DOLLARS PER MILLION TOKENS.
  *   E.g. $3.00 / 1M tokens  ->  3000000 micro-USD / 1M tokens
  *
- * Model matching is done on PREFIX, so we also catch the dated variants
- * ("claude-sonnet-4-5-20250929" matches "claude-sonnet-4-5").
+ * One row per model, and a row also covers its dated names
+ * ("claude-haiku-4-5-20251001"). It does NOT cover another version: a
+ * claude-opus-5-9 released tomorrow has no price here until somebody reads it.
+ * A row for a whole family would answer with an old price and say nothing.
+ *
+ * NOT covered: the higher price some models have for very long prompts
+ * (claude-haiku-5-5 above 100K tokens, gemini-3.1-pro-preview above 200K,
+ * OpenAI above 272K). Those requests cost more than what is reported.
  */
 
 typedef struct {
     llm_provider_id_t provider;
     char model_prefix[64];
-    long input_per_mtok;    /* micro-USD per 1M input tokens   */
-    long output_per_mtok;   /* micro-USD per 1M output tokens  */
+    long input_per_mtok;       /* micro-USD per 1M input tokens             */
+    long output_per_mtok;      /* micro-USD per 1M output tokens            */
+    long cache_read_per_mtok;  /* micro-USD per 1M cached input tokens;
+                                  0 = not known, a tenth of the input price */
+    int  from_conf;            /* from pricing.conf: a plain prefix          */
 } price_t;
 
-#define MAX_PRICES 64
+#define MAX_PRICES 128
 
 static price_t g_prices[MAX_PRICES] = {
     /* --- Anthropic --- */
-    { LLM_PROVIDER_ANTHROPIC, "claude-opus",    15000000, 75000000 },
-    { LLM_PROVIDER_ANTHROPIC, "claude-sonnet",   3000000, 15000000 },
-    { LLM_PROVIDER_ANTHROPIC, "claude-haiku",    1000000,  5000000 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-fable-5-2",          8000000,  40000000,    200000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-fable-5-1",         10000000,  50000000,    250000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-fable-5",           10000000,  50000000,   1000000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-mythos-5-2",         8000000,  40000000,    200000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-mythos-5-1",        10000000,  50000000,    250000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-mythos-5",          10000000,  50000000,   1000000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-5-6",           4000000,  20000000,    200000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-5-5",           4000000,  20000000,    200000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-5",             5000000,  25000000,    500000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-4-8",           5000000,  25000000,    500000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-4-7",           5000000,  25000000,    500000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-4-6",           5000000,  25000000,    500000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-opus-4-5",           5000000,  25000000,    500000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-sonnet-5-6",         2000000,  10000000,    100000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-sonnet-5-5",         2000000,  10000000,    100000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-sonnet-5",           2000000,  10000000,    200000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-sonnet-4-6",         3000000,  15000000,    300000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-haiku-5-5",           100000,    500000,     10000, 0 },
+    { LLM_PROVIDER_ANTHROPIC, "claude-haiku-4-5",          1000000,   5000000,    100000, 0 },
 
     /* --- OpenAI --- */
-    { LLM_PROVIDER_OPENAI,    "gpt-4o-mini",      150000,   600000 },
-    { LLM_PROVIDER_OPENAI,    "gpt-4o",          2500000, 10000000 },
-    { LLM_PROVIDER_OPENAI,    "gpt-4",          30000000, 60000000 },
+    { LLM_PROVIDER_OPENAI, "gpt-6.3-astra",             8000000,  40000000,    400000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6.2-astra",             8000000,  40000000,    400000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6-astra",              10000000,  50000000,   1000000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6.2-sol",               2000000,  10000000,    100000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6.1-sol",               2000000,  10000000,    100000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6-sol",                 2000000,  10000000,    200000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6.1-terra",             1000000,   5000000,     50000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-6-luna",                 100000,    500000,     10000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.6-sol",               5000000,  30000000,    500000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.6-terra",             2000000,  12000000,    200000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.6-luna",               200000,   1200000,     20000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.5",                   5000000,  30000000,    500000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.4",                   2500000,  15000000,    250000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.4-mini",               750000,   4500000,     75000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.4-nano",               200000,   1250000,     20000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.2",                   1750000,  14000000,    175000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-5.1",                   1250000,  10000000,    125000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-4.1",                   2000000,   8000000,    500000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-4.1-mini",               400000,   1600000,    100000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-4o",                    2500000,  10000000,   1250000, 0 },
+    { LLM_PROVIDER_OPENAI, "gpt-4o-mini",                150000,    600000,     75000, 0 },
 
     /* --- Gemini --- */
-    { LLM_PROVIDER_GEMINI,    "gemini-2.0-flash", 100000,   400000 },
-    { LLM_PROVIDER_GEMINI,    "gemini-1.5-flash",  75000,   300000 },
-    { LLM_PROVIDER_GEMINI,    "gemini-1.5-pro",  1250000,  5000000 },
-    { LLM_PROVIDER_GEMINI,    "gemini",           100000,   400000 },  /* fallback */
+    /* gemini-3.8-flash and gemini-3.6-flash are half this price until
+       2026-12-31; these are the prices from 2027-01-01. */
+    { LLM_PROVIDER_GEMINI, "gemini-4-carbon",           4000000,  20000000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-4-neon",             3000000,  15000000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-4-hydrogen",         1500000,   7500000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-3.8-flash",          1500000,   7500000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-3.6-flash",          1500000,   7500000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-3.5-flash-lite",      300000,   2500000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-3.1-pro-preview",    2000000,  12000000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-3.1-flash-lite",      250000,   1500000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-3-flash-preview",     500000,   3000000,         0, 0 },
+    { LLM_PROVIDER_GEMINI, "gemini-2.5-flash-lite",      100000,    400000,         0, 0 },
 };
-static int g_price_count = 10;
+static int g_price_count = 0;      /* counted on first use */
 static int g_pricing_loaded = 0;
 
 /*
  * Loads price overrides from pricing.conf, if it exists.
  * Format (one line per model):
- *   provider model_prefix input_per_mtok_usd output_per_mtok_usd
+ *   provider model_prefix input_per_mtok_usd output_per_mtok_usd [cached_input_usd]
  * Example:
- *   anthropic claude-sonnet 3.00 15.00
- *   gemini gemini-2.0-flash 0.10 0.40
+ *   anthropic claude-sonnet-5-6 2.00 10.00 0.10
+ *   gemini gemini-3.5-flash-lite 0.30 2.50
+ *
+ * Without the last number, cached input is priced at a tenth of the input.
  *
  * This way you can update the prices without recompiling - important, because
  * they change.
@@ -68,6 +122,8 @@ static int g_pricing_loaded = 0;
 static void load_pricing_overrides(void) {
     if (g_pricing_loaded) return;
     g_pricing_loaded = 1;
+    while (g_price_count < MAX_PRICES && g_prices[g_price_count].model_prefix[0])
+        g_price_count++;
 
     FILE *f = fopen("pricing.conf", "r");
     if (!f) return;
@@ -79,8 +135,9 @@ static void load_pricing_overrides(void) {
         if (line[0] == '#' || line[0] == '\n') continue;
 
         char prov[32], model[64];
-        double in_usd, out_usd;
-        if (sscanf(line, "%31s %63s %lf %lf", prov, model, &in_usd, &out_usd) != 4)
+        double in_usd, out_usd, cached_usd = 0;
+        if (sscanf(line, "%31s %63s %lf %lf %lf",
+                   prov, model, &in_usd, &out_usd, &cached_usd) < 4)
             continue;
 
         llm_provider_id_t pid = provider_from_string(prov);
@@ -99,6 +156,8 @@ static void load_pricing_overrides(void) {
         snprintf(g_prices[idx].model_prefix, sizeof(g_prices[idx].model_prefix), "%s", model);
         g_prices[idx].input_per_mtok  = (long)(in_usd * 1000000.0);
         g_prices[idx].output_per_mtok = (long)(out_usd * 1000000.0);
+        g_prices[idx].cache_read_per_mtok = (long)(cached_usd * 1000000.0);
+        g_prices[idx].from_conf = 1;
 
         if (found < 0) g_price_count++;
         loaded++;
@@ -109,8 +168,23 @@ static void load_pricing_overrides(void) {
         LOG_I("usage: loaded %d prices from pricing.conf", loaded);
 }
 
-/* Looks up the price for a model. Prefix matching (the LONGEST prefix wins, so
-   "gpt-4o-mini" is not caught by "gpt-4o"). */
+/* Is what follows the row's name just a date or "-latest" - the same model
+   under a longer name - rather than another version of it? */
+static int same_model(const char *rest) {
+    if (!rest[0] || strcmp(rest, "-latest") == 0) return 1;
+    if (*rest++ != '-') return 0;
+
+    int digits = 0;   /* 20251001 or 2024-08-06 */
+    for (; *rest; rest++) {
+        if (*rest >= '0' && *rest <= '9') digits++;
+        else if (*rest != '-') return 0;
+    }
+    return digits == 8;
+}
+
+/* Looks up the price for a model. The LONGEST match wins. A row of the table
+   matches its own model only; a row from pricing.conf is a plain prefix,
+   because whoever wrote it chose how much it should cover. */
 static const price_t *find_price(llm_provider_id_t provider, const char *model) {
     load_pricing_overrides();
 
@@ -122,6 +196,7 @@ static const price_t *find_price(llm_provider_id_t provider, const char *model) 
 
         size_t plen = strlen(g_prices[i].model_prefix);
         if (strncmp(model, g_prices[i].model_prefix, plen) != 0) continue;
+        if (!g_prices[i].from_conf && !same_model(model + plen)) continue;
 
         if (plen > best_len) {
             best = &g_prices[i];
@@ -156,13 +231,19 @@ long usage_cost_if_all_on(llm_provider_id_t provider, const char *model,
 }
 
 /*
- * Fixed by Anthropic's cache pricing (5-minute, "ephemeral" TTL - the only kind
- * this project writes), not by the model: a write costs 25% more than a plain
- * input token, a read costs 90% less. If a longer-lived (1-hour) cache is ever
- * added, this is the one place that needs a second multiplier.
+ * Writing to Anthropic's 5-minute cache - the only kind this project writes -
+ * costs 25% more than a plain input token, on every model. If a longer-lived
+ * (1-hour) cache is ever added, this is the one place that needs a second
+ * multiplier.
+ *
+ * Reading has no such constant: it is a tenth of the input price on some models
+ * and a twentieth or a fortieth on others, so it is a column of the table.
  */
 #define CACHE_WRITE_MULTIPLIER 1.25
-#define CACHE_READ_MULTIPLIER  0.10
+
+static long cache_read_price(const price_t *p) {
+    return p->cache_read_per_mtok ? p->cache_read_per_mtok : p->input_per_mtok / 10;
+}
 
 long usage_cost_micro_cached(llm_provider_id_t provider, const char *model,
                              long input_tokens, long output_tokens,
@@ -180,7 +261,7 @@ long usage_cost_micro_cached(llm_provider_id_t provider, const char *model,
     cost += (input_tokens  * p->input_per_mtok)  / 1000000;
     cost += (output_tokens * p->output_per_mtok) / 1000000;
     cost += (long)((double)cache_write_tokens * p->input_per_mtok * CACHE_WRITE_MULTIPLIER) / 1000000;
-    cost += (long)((double)cache_read_tokens  * p->input_per_mtok * CACHE_READ_MULTIPLIER)  / 1000000;
+    cost += (cache_read_tokens * cache_read_price(p)) / 1000000;
     return cost;
 }
 

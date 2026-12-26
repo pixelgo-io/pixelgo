@@ -1,25 +1,29 @@
 # Prices per 1 MILLION tokens, in USD.
 #
 # CAREFUL: model prices CHANGE. Check them on the official pages:
-#   Anthropic: https://www.anthropic.com/pricing
-#   OpenAI:    https://openai.com/api/pricing
-#   Google:    https://ai.google.dev/pricing
+#   Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
+#   OpenAI:    https://developers.openai.com/api/docs/pricing
+#   Google:    https://ai.google.dev/gemini-api/docs/pricing
 #
-# Copy to pricing.conf and adjust. Without this file, the built-in values from
-# the code are used (which may be out of date).
+# Copy to pricing.conf and adjust. Without this file, the values built into the
+# code are used. They were read from those pages on 2026-12-26.
 #
-# Format:  provider  model_prefix  input_per_1M  output_per_1M
+# Format:  provider  model_prefix  input  output  [cached input]
 #
-# Matching is done on PREFIX, so "claude-sonnet" also catches
-# "claude-sonnet-4-5-20250929". The LONGEST prefix wins.
+# The last number is optional; without it, cached input is a tenth of the input.
+#
+# Matching is done on PREFIX: a line for "claude-opus" covers every Opus model
+# that has no longer line of its own. The LONGEST prefix wins.
+#
+# These are the current models. Older ones are built in as well.
 
-anthropic  claude-opus      15.00   75.00
-anthropic  claude-sonnet     3.00   15.00
-anthropic  claude-haiku      1.00    5.00
-
-openai     gpt-4o-mini       0.15    0.60
-openai     gpt-4o            2.50   10.00
-
-gemini     gemini-2.0-flash  0.10    0.40
-gemini     gemini-1.5-flash  0.075   0.30
-gemini     gemini-1.5-pro    1.25    5.00
+anthropic  claude-fable-5-2         8.00   40.00    0.20
+anthropic  claude-opus-5-6          4.00   20.00    0.20
+anthropic  claude-sonnet-5-6        2.00   10.00    0.10
+anthropic  claude-haiku-5-5         0.10    0.50    0.01
+openai     gpt-6.3-astra            8.00   40.00    0.40
+openai     gpt-6.2-sol              2.00   10.00    0.10
+openai     gpt-6-luna               0.10    0.50    0.01
+gemini     gemini-4-carbon          4.00   20.00
+gemini     gemini-3.8-flash         1.50    7.50
+gemini     gemini-3.5-flash-lite    0.30    2.50

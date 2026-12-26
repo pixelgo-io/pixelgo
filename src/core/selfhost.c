@@ -224,7 +224,7 @@ int selfhost_init(const selfhost_opts_t *opts) {
         switch (pid) {
             case LLM_PROVIDER_ANTHROPIC: model = "claude-sonnet-5"; break;
             case LLM_PROVIDER_OPENAI:    model = "gpt-4o";          break;
-            case LLM_PROVIDER_GEMINI:    model = "gemini-1.5-pro";  break;
+            case LLM_PROVIDER_GEMINI:    model = "gemini-3.8-flash"; break;
             default:                     model = "claude-sonnet-5"; break;
         }
     }

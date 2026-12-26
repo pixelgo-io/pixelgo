@@ -196,7 +196,7 @@ unsupervised just because nobody was watching.
 ## Prompt caching
 
 Anthropic agents (OpenAI/Gemini don't take this flag yet) can mark their
-requests cacheable, so the provider re-charges only ~10% for a system prompt,
+requests cacheable, so the provider re-charges 10% or less for a system prompt,
 tool definitions, and conversation prefix it has already seen, instead of the
 full price every single turn. This matters here specifically: a tool-using
 agent resends its ENTIRE growing conversation on every turn (there is no
