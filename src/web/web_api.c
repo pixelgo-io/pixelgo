@@ -1,6 +1,7 @@
 #include "http_server.h"
 #include "web_api.h"
 #include "fetch.h"
+#include "send.h"
 #include "metrics.h"
 #include "usage.h"
 #include "workspace.h"
@@ -162,6 +163,11 @@ static void route_agents_list(const http_req_t *req, http_res_t *res) {
                 cJSON_AddItemToArray(hosts, cJSON_CreateString(a->cfg.ai.fetch_hosts[j]));
             cJSON_AddItemToObject(o, "fetch_hosts", hosts);
 
+            cJSON *dest = cJSON_CreateArray();
+            for (int j = 0; j < a->cfg.ai.send_host_count; j++)
+                cJSON_AddItemToArray(dest, cJSON_CreateString(a->cfg.ai.send_hosts[j]));
+            cJSON_AddItemToObject(o, "send_hosts", dest);
+
             cJSON *appr = cJSON_CreateArray();
             for (int j = 0; j < a->cfg.ai.approval_count; j++)
                 cJSON_AddItemToArray(appr, cJSON_CreateString(a->cfg.ai.approval_tools[j]));
@@ -282,6 +288,22 @@ static void route_agent_create(const http_req_t *req, http_res_t *res) {
                 return;
             }
         }
+        cJSON *dest = cJSON_GetObjectItemCaseSensitive(root, "send_hosts");
+        if (dest) {
+            int good = cJSON_IsArray(dest) && cJSON_GetArraySize(dest) <= MAX_ALLOWLIST;
+            cJSON *c = NULL;
+            if (good) cJSON_ArrayForEach(c, dest) {
+                if (!cJSON_IsString(c) || !send_host_valid(c->valuestring)) { good = 0; break; }
+                snprintf(agent.cfg.ai.send_hosts[agent.cfg.ai.send_host_count++],
+                         MAX_STR, "%s", c->valuestring);
+            }
+            if (!good) {
+                cJSON_Delete(root);
+                http_res_error(res, 400, "send_hosts must be at most 16 hosts, like "
+                               "example.com or example.com:8443");
+                return;
+            }
+        }
         /* Tools the human must approve before they run. */
         cJSON *appr = cJSON_GetObjectItemCaseSensitive(root, "approval");
         if (cJSON_IsArray(appr)) {
@@ -292,6 +314,13 @@ static void route_agent_create(const http_req_t *req, http_res_t *res) {
                          MAX_STR, "%s", c->valuestring);
                 agent.cfg.ai.approval_count++;
             }
+        }
+        /* Asking before each send is what happens when nothing is said. */
+        if (!tool_default_approvals(&agent,
+                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "send_unattended")))) {
+            cJSON_Delete(root);
+            http_res_error(res, 400, "too many tools in 'approval'");
+            return;
         }
     } else if (strcmp(type, "worker") == 0) {
         agent.type = AGENT_TYPE_WORKER;

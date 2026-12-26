@@ -529,6 +529,7 @@ Notion, mermaid.live) to see the graph drawn.
 | `search_files` | searches text recursively (like grep) | `pattern`, `path` (optional) |
 | `run_command` | **runs a command** and returns output + exit code | `command`, `args`, `timeout_seconds` |
 | `fetch` | reads one public web page | `url` |
+| `send` | posts data to a service on the agent's list | `url`, `method`, `json` or `body`, `content_type`, `credential` |
 
 Tools are given to the agent at creation (CSV list). An agent can use **only** the
 tools explicitly given to it — the dispatcher refuses the rest.
@@ -631,6 +632,88 @@ pixelgo writes the line itself. An agent cannot leave it out.
 - **A page can try to give the agent orders.** The marking line helps and does
   not guarantee anything. An agent that reads the web should not also have
   `run_command`.
+
+---
+
+## `send` — posting data to a service
+
+One `POST`, `PUT` or `PATCH`, to a place you named, with your permission.
+
+```bash
+pixelgo agent add ai dev publisher anthropic claude-sonnet-5-5 \
+  "You publish the text you are given." "send" --send-hosts "example.com"
+```
+
+### Where it may send
+
+- Only to the hosts in `--send-hosts`. **Without a list it can send nowhere.**
+- Each entry is matched exactly: `example.com` does not cover `www.example.com`,
+  and a port other than the ordinary one has to be named, `localhost:8000`.
+- `http` and `https` only. A redirect is never followed: the data would go with
+  it.
+- An address on this machine or in the local network works if it is on the list.
+
+### You are asked first
+
+An agent with `send` asks before each request and shows the method, the address,
+the credential's name and the beginning of the data. `--send-unattended`, or
+clearing **send** under *Ask me before these run*, turns that off. For something
+that runs while you are away, that is the switch, and it is yours to use.
+
+### Credentials
+
+Passwords and tokens are in `credentials.conf`, never in the agent's hands:
+
+```bash
+cp credentials.conf.example credentials.conf
+chmod 600 credentials.conf
+```
+
+```
+# name   host          header
+blog     example.com   Authorization: Bearer abc123
+```
+
+The agent says `"credential": "blog"`. The tool adds the header, and only for
+that host.
+
+- The value never reaches the agent, the log or the browser. If the server
+  repeats it in its answer, it is replaced with `***`.
+- It is sent over `https` only, except to this machine.
+- A file that other users can read is refused.
+- It is not in `.env`, because the commands an agent runs can see what `.env`
+  sets.
+- A service that wants several headers gets several lines with the same name.
+
+The file is `PIXELGO_CREDENTIALS_FILE`, or `credentials.conf` where pixelgo
+starts, or `~/.config/pixelgo/credentials.conf`. It is found once, at start, and
+read at each request, so a changed value needs no restart.
+
+### What is sent
+
+| | |
+|---|---|
+| The request | the method, the path and query of the URL |
+| `Host`, `User-Agent: pixelgo/<version>` | |
+| `Content-Type` | `application/json` for `json`, or the one given |
+| `Accept` | JSON and text |
+| The credential's headers | if one was named |
+| The data | up to about 30 KB |
+
+The agent cannot set a header.
+
+### What is recorded
+
+Host, method, path, size and the credential's name, for every request. **Not the
+data**: the log can be read through `GET /api/logs`, and the data is where
+something private would be. The agent's conversation has it.
+
+### What it does not protect against
+
+A service on the list gets whatever the agent decides to send it. An agent that
+reads the web and can also send could be talked into sending something by a page.
+Keep the two in different agents, as in
+[`examples/06-write-and-send.flow`](examples/06-write-and-send.flow).
 
 ---
 

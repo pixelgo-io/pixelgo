@@ -281,7 +281,7 @@ static size_t on_body(void *in, size_t size, size_t nmemb, void *userp) {
 
 /* The proxy the operator configured, which is the only way out inside a VM.
    Read here and not left to libcurl, because it changes who does the checking. */
-static const char *proxy_for(const char *url) {
+const char *fetch_proxy_for(const char *url) {
     const char *names[2][4] = {
         { "http_proxy",  "all_proxy", "ALL_PROXY", NULL },
         { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" },
@@ -316,7 +316,7 @@ static CURLcode get_once(const char *url, long timeout_ms, body_t *body, int *re
 
     struct curl_slist *headers = curl_slist_append(NULL,
         "Accept: text/html, text/plain, application/json, application/xml, text/*;q=0.8");
-    const char *proxy = proxy_for(url);
+    const char *proxy = fetch_proxy_for(url);
 
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);

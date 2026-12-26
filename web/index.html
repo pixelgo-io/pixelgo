@@ -257,6 +257,7 @@
     background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
     padding: 10px 12px; font-family: var(--mono); font-size: 12px;
     word-break: break-all; margin-bottom: 16px;
+    white-space: pre-wrap; max-height: 45vh; overflow-y: auto;
   }
   .approval-box .row { display: flex; gap: 8px; justify-content: flex-end; }
   .approval-box button { padding: 8px 18px; }
@@ -386,6 +387,7 @@
               <label><input type="checkbox" value="search_files"> search_files</label>
               <label><input type="checkbox" value="run_command"> run_command</label>
               <label><input type="checkbox" value="fetch"> fetch (read web pages)</label>
+              <label><input type="checkbox" value="send"> send (post data)</label>
             </div>
             <div class="hint">No tools = pure chat. With tools = an assistant that can work.</div>
           </div>
@@ -399,6 +401,12 @@
             <input id="ag-hosts" placeholder="wikipedia.org,example.com">
             <div class="hint">Each covers its subdomains. Empty = any public site. If this agent
               sees anything private, give a list: an address can carry data out.</div>
+          </div>
+          <div class="row" id="send-row" style="display:none;">
+            <label>Where it may send (for send)</label>
+            <input id="ag-send" placeholder="example.com,localhost:8000">
+            <div class="hint">Exact hosts, with the port if it has one. Without a list, send refuses
+              everything. You are asked before each request, unless you clear <b>send</b> below.</div>
           </div>
           <div class="row">
             <label>Most iterations</label>
@@ -414,6 +422,7 @@
               <label><input type="checkbox" value="run_command"> run_command</label>
               <label><input type="checkbox" value="search_files"> search_files</label>
               <label><input type="checkbox" value="fetch"> fetch</label>
+              <label><input type="checkbox" value="send"> send</label>
             </div>
             <div class="hint">
               The agent pauses and waits for your decision. Leave empty to let it
@@ -847,9 +856,15 @@ function syncAgentForm() {
   $('#allow-row').style.display = run ? '' : 'none';
   const web = $$('#ag-tools input:checked').some(c => c.value === 'fetch');
   $('#hosts-row').style.display = web ? '' : 'none';
+  const out = $$('#ag-tools input:checked').some(c => c.value === 'send');
+  $('#send-row').style.display = out ? '' : 'none';
 }
 $('#ag-type').onchange = syncAgentForm;
-$('#ag-tools').onchange = syncAgentForm;
+$('#ag-tools').onchange = e => {
+  /* Choosing send also chooses to be asked. Clearing that is a separate step. */
+  if (e.target.value === 'send') $('#ag-approve input[value=send]').checked = e.target.checked;
+  syncAgentForm();
+};
 /* After a reload some browsers put the old choices back without a change event,
    which left fetch checked and its list of sites hidden. pageshow comes after
    that, and also when the page returns from the back button. */
@@ -879,6 +894,11 @@ $('#create-agent').onclick = async () => {
     const hosts = body.tools.includes('fetch') ? $('#ag-hosts').value.trim() : '';
     if (hosts) body.fetch_hosts = hosts.split(',').map(s => s.trim()).filter(Boolean);
     body.approval = $$('#ag-approve input:checked').map(c => c.value);
+    if (body.tools.includes('send')) {
+      body.send_hosts = $('#ag-send').value.split(',').map(s => s.trim()).filter(Boolean);
+      if (!body.send_hosts.length) return toast('send needs at least one host', 'err');
+      body.send_unattended = !body.approval.includes('send');
+    }
     if (!body.model) return toast('The model is required', 'err');
   } else {
     body.command = $('#ag-cmd').value.trim();
@@ -913,6 +933,7 @@ async function loadAgentList() {
       <div class="meta">${a.type === 'ai'
         ? esc(a.provider + ' · ' + a.model) + (alen(a.tools) ? ' · tools: ' + esc(a.tools.join(', ')) : ' · no tools')
           + (alen(a.fetch_hosts) ? ' · sites: ' + esc(a.fetch_hosts.join(', ')) : '')
+          + (alen(a.send_hosts) ? ' · sends to: ' + esc(a.send_hosts.join(', ')) : '')
           + (num(a.max_iterations) > 0 ? ' · iterations: ' + num(a.max_iterations) : '')
         : esc(a.command)}</div>
     </div>`).join('');
@@ -1202,7 +1223,7 @@ function applyEvent(ev) {
 
   else if (ev.t === 'tool_call') {
     const icon = { read_file:'📄', write_file:'✏️', list_dir:'📁',
-                   search_files:'🔍', run_command:'⚡', fetch:'🌐' }[ev.tool] || '🔧';
+                   search_files:'🔍', run_command:'⚡', fetch:'🌐', send:'📤' }[ev.tool] || '🔧';
     logLine('tool', ev.ms, ev.node,
             `${icon} ${ev.tool}${ev.input ? ': ' + short(ev.input, 90) : ''}`);
   }

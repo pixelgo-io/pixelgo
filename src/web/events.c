@@ -187,7 +187,7 @@ int approval_channel_available(void) {
 }
 
 void event_approval_needed(const char *node, const char *tool, const char *input) {
-    char n[128], t[64], i[512];
+    char n[128], t[64], i[4096];
     json_escape(node && node[0] ? node : g_node, n, sizeof(n));
     json_escape(tool ? tool : "", t, sizeof(t));
     json_escape(input ? input : "", i, sizeof(i));

@@ -60,6 +60,9 @@ int fetch_host_valid(const char *host);
    the whole request to the model invalid. Works in place, keeps the length. */
 void fetch_clean_text(char *text, size_t len);
 
+/* The proxy the operator configured for this URL, "" if none. */
+const char *fetch_proxy_for(const char *url);
+
 /* For the tests only, which need a server and have no public one. Nothing
    reads it from the environment or from a config file. */
 extern int fetch_test_allow_local;

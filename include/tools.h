@@ -55,6 +55,14 @@ tool_result_t tool_dispatch(agent_t *agent, const char *tool_name, const char *i
    i.e. the tool is listed in the agent's approval_tools. */
 int tool_needs_approval(agent_t *agent, const char *tool_name);
 
+/*
+ * Called when an agent is created: one that can send data asks a person before
+ * each request, unless whoever creates it says otherwise. An agent that reads
+ * the web unattended is ordinary; one that posts to it unattended has to be a
+ * decision. Returns 0 if the list of approvals is full.
+ */
+int tool_default_approvals(agent_t *agent, int send_unattended);
+
 /* checks whether the agent has the requested tool in its allowed tool list */
 int agent_has_tool(agent_t *agent, const char *tool_name);
 

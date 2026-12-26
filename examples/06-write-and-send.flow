@@ -1,0 +1,28 @@
+# EXAMPLE 6: Write something, then send it to a service
+#
+# writer produces the text -> publisher posts it.
+#
+# WHY TWO AGENTS:
+# the one that writes may have read anything on the way. The one that can send
+# has a single job, one place it may send to, and asks you before it does. The
+# token it needs is in credentials.conf under the name "blog"; the agent uses
+# the name and never sees the token.
+#
+# Setup:
+#   cp credentials.conf.example credentials.conf && chmod 600 credentials.conf    (then put your token in it)
+#   pixelgo agent add ai <ws> writer anthropic claude-sonnet-5-5 "You write a short text about the subject you are given. First line: the title. Then the text. Nothing else." ""
+#   pixelgo agent add ai <ws> publisher anthropic claude-haiku-5-5 "You get a text. Its first line is the title. You send it once, with send, as JSON with the fields title and body, to https://example.com/api/posts with the credential blog. Then you say what the server answered. You change nothing in the text." "send" --send-hosts "example.com"
+#
+# publisher asks you before it sends. To let it run while you are away, add
+# --send-unattended when you create it.
+#
+# Run:
+#   pixelgo flow run <ws> examples/06-write-and-send.flow "The first electric guitar"
+
+entry writer
+
+node writer
+node publisher
+
+edge writer -> publisher
+edge publisher -> END

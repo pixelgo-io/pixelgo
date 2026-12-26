@@ -38,7 +38,7 @@ static int ensure_dir(const char *path) {
    itself). */
 static int is_excluded(const char *name) {
     static const char *skip[] = {
-        ".git", "workspaces", "pixelgo", "pixelgo.pid",
+        ".git", "workspaces", "pixelgo", "pixelgo.pid", "credentials.conf",
         ".", "..", NULL
     };
     for (int i = 0; skip[i]; i++)
