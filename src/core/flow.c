@@ -323,6 +323,32 @@ int flow_predecessor_count(const flow_graph_t *g, const char *node) {
     return count;
 }
 
+int flow_can_reach(const flow_graph_t *g, const char *from, const char *to,
+                   const char *avoid) {
+    /* Every edge adds at most one node, so this cannot overflow. */
+    const char *seen[FLOW_MAX_EDGES + 1];
+    int count = 0;
+
+    if (strcmp(from, avoid) == 0) return 0;
+    seen[count++] = from;
+
+    for (int i = 0; i < count; i++) {
+        if (strcmp(seen[i], to) == 0) return 1;
+
+        for (int e = 0; e < g->edge_count; e++) {
+            const char *next = g->edges[e].to;
+            if (strcmp(g->edges[e].from, seen[i]) != 0) continue;
+            if (strcmp(next, avoid) == 0) continue;
+
+            int known = 0;
+            for (int k = 0; k < count; k++)
+                if (strcmp(seen[k], next) == 0) { known = 1; break; }
+            if (!known) seen[count++] = next;
+        }
+    }
+    return 0;
+}
+
 int flow_predecessors(const flow_graph_t *g, const char *node,
                       char out[][MAX_STR], int max_out) {
     int count = 0;

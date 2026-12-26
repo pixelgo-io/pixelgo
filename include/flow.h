@@ -101,9 +101,19 @@ int flow_next_all(const flow_graph_t *g, const char *from, const char *output,
                   char out[][MAX_STR], int max_out);
 
 /* The number of predecessors of a node (how many have an edge to it).
-   A node with >1 predecessor is a FAN-IN point: it runs only after ALL of its
-   predecessors have finished. */
+   A node with >1 predecessor is a FAN-IN point: it waits for every predecessor
+   that can still run before it - see flow_can_reach. */
 int flow_predecessor_count(const flow_graph_t *g, const char *node);
+
+/* Can execution get from `from` to `to` without going through `avoid`?
+   Conditions are ignored: this answers "could it", not "will it". A node
+   reaches itself.
+   This is what tells a join from the way back into a loop. In
+   planner -> coder -> reviewer -> coder, the coder has two predecessors, but
+   the only way to the reviewer is through the coder, so waiting for the
+   reviewer first would be waiting for ever. */
+int flow_can_reach(const flow_graph_t *g, const char *from, const char *to,
+                   const char *avoid);
 
 /* Fills out[] with the ids of `node`'s predecessors. Returns how many. */
 int flow_predecessors(const flow_graph_t *g, const char *node,
