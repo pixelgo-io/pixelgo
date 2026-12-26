@@ -107,6 +107,7 @@ test: $(TEST_BIN)
 	  PIXELGO_LOG_LEVEL=error ./$$t || fail=1; \
 	done; \
 	./tests/check_language.sh || fail=1; \
+	./tests/check_clean.sh || fail=1; \
 	if [ $$fail -eq 0 ]; then \
 	  echo "  ALL TESTS PASSED"; echo; \
 	else \
@@ -142,11 +143,16 @@ src/web/web_assets.c: web/index.html tools/embed_html.sh
 
 -include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)
 
+# Removes only what `make` can build again. Workspaces and the history of the
+# runs are somebody's work, and git does not have them: see clean-data.
 clean:
 	rm -f $(TEST_BIN)
 	rm -f $(OBJ) $(OBJ:.o=.d) $(BIN)
 	rm -f $(shell find tests -name '*.d' 2>/dev/null)
-	rm -rf workspaces jobs
-	rm -f pixelgo.pid pixelgo.log
+	rm -f src/web/web_assets.c
 
-.PHONY: all clean test demo demo-reset service service-uninstall
+# Deletes workspaces, the history of the runs and the log. It asks first.
+clean-data:
+	@./tools/clean_data.sh
+
+.PHONY: all clean clean-data test demo demo-reset service service-uninstall

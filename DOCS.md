@@ -64,6 +64,10 @@ make
 
 This produces the `./pixelgo` binary.
 
+`make clean` removes what `make` can build again, and nothing else. Workspaces,
+the history of the runs and the log are deleted only by `make clean-data`, which
+lists them and asks first.
+
 API keys go in a `.env` file (see [API keys](#api-keys-env-file)):
 
 ```bash
