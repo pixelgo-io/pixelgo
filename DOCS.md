@@ -962,7 +962,7 @@ When you run a graph in the web interface, you see it **animated in real time**:
 The pixel size grows with the message volume. So you see **where the volume
 flows** — and why you put the cheap model there.
 
-### Cum functioneaza
+### How it works
 
 The orchestrator writes an **event journal** (`jobs/<id>.events`, JSONL format)
 as it runs:
@@ -1016,7 +1016,7 @@ After each graph run, you see:
 
 The same information appears in the web interface, after a graph run.
 
-### Cum functioneaza
+### How it works
 
 Each provider reports usage differently:
 
