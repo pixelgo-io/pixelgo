@@ -212,7 +212,8 @@ The agents in a workspace.
 - `200` — array of agents. Every agent has `"id": string` and
   `"type": "ai" | "worker"`. An `ai` agent also has `"provider": string`,
   `"model": string`, `"system_prompt": string`, `"tools": [string]`,
-  `"allowlist": [string]` (commands `run_command` may run) and
+  `"allowlist": [string]` (commands `run_command` may run),
+  `"fetch_hosts": [string]` (hosts `fetch` may read; empty = any public host) and
   `"approval": [string]` (tools that ask before running). A `worker` agent has
   `"command": string`.
 - `400` — missing `ws`. `404` — no such workspace.
@@ -223,7 +224,9 @@ Creates an agent in a workspace.
 
 - Body: `{"ws": string, "id": string, "type": "ai" | "worker", ...}`.
   For `ai`: `provider` and `model` (required), `system_prompt`, `tools`,
-  `allowlist`, `approval` (optional; arrays of strings). For `worker`:
+  `allowlist`, `fetch_hosts`, `approval` (optional; arrays of strings).
+  `fetch_hosts` takes at most 16 plain host names; anything else in it is `400`,
+  because an empty list means any public host. For `worker`:
   `command` (required).
 - `201` — `{"ok": true}`.
 - `400` — invalid body or fields. `404` — no such workspace. `500` — could not

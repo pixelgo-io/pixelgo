@@ -385,6 +385,7 @@
               <label><input type="checkbox" value="list_dir"> list_dir</label>
               <label><input type="checkbox" value="search_files"> search_files</label>
               <label><input type="checkbox" value="run_command"> run_command</label>
+              <label><input type="checkbox" value="fetch"> fetch (read web pages)</label>
             </div>
             <div class="hint">No tools = pure chat. With tools = an assistant that can work.</div>
           </div>
@@ -393,12 +394,19 @@
             <input id="ag-allow" placeholder="gcc,make">
             <div class="hint">Without an allowlist, run_command refuses everything (fail-closed).</div>
           </div>
+          <div class="row" id="hosts-row" style="display:none;">
+            <label>Allowed sites (for fetch)</label>
+            <input id="ag-hosts" placeholder="wikipedia.org,example.com">
+            <div class="hint">Each covers its subdomains. Empty = any public site. If this agent
+              sees anything private, give a list: an address can carry data out.</div>
+          </div>
           <div class="row">
             <label>Ask me before these run</label>
             <div class="checks" id="ag-approve">
               <label><input type="checkbox" value="write_file"> write_file</label>
               <label><input type="checkbox" value="run_command"> run_command</label>
               <label><input type="checkbox" value="search_files"> search_files</label>
+              <label><input type="checkbox" value="fetch"> fetch</label>
             </div>
             <div class="hint">
               The agent pauses and waits for your decision. Leave empty to let it
@@ -832,6 +840,8 @@ $('#ag-type').onchange = e => {
 $('#ag-tools').onchange = () => {
   const run = $$('#ag-tools input:checked').some(c => c.value === 'run_command');
   $('#allow-row').style.display = run ? '' : 'none';
+  const web = $$('#ag-tools input:checked').some(c => c.value === 'fetch');
+  $('#hosts-row').style.display = web ? '' : 'none';
 };
 
 $('#create-agent').onclick = async () => {
@@ -848,6 +858,9 @@ $('#create-agent').onclick = async () => {
     body.tools = $$('#ag-tools input:checked').map(c => c.value);
     const allow = $('#ag-allow').value.trim();
     body.allowlist = allow ? allow.split(',').map(s => s.trim()).filter(Boolean) : [];
+    /* Only with fetch checked: a list left in the hidden field is not sent. */
+    const hosts = body.tools.includes('fetch') ? $('#ag-hosts').value.trim() : '';
+    if (hosts) body.fetch_hosts = hosts.split(',').map(s => s.trim()).filter(Boolean);
     body.approval = $$('#ag-approve input:checked').map(c => c.value);
     if (!body.model) return toast('The model is required', 'err');
   } else {
@@ -882,6 +895,7 @@ async function loadAgentList() {
         : ''}
       <div class="meta">${a.type === 'ai'
         ? esc(a.provider + ' · ' + a.model) + (alen(a.tools) ? ' · tools: ' + esc(a.tools.join(', ')) : ' · no tools')
+          + (alen(a.fetch_hosts) ? ' · sites: ' + esc(a.fetch_hosts.join(', ')) : '')
         : esc(a.command)}</div>
     </div>`).join('');
 }
@@ -1170,7 +1184,7 @@ function applyEvent(ev) {
 
   else if (ev.t === 'tool_call') {
     const icon = { read_file:'📄', write_file:'✏️', list_dir:'📁',
-                   search_files:'🔍', run_command:'⚡' }[ev.tool] || '🔧';
+                   search_files:'🔍', run_command:'⚡', fetch:'🌐' }[ev.tool] || '🔧';
     logLine('tool', ev.ms, ev.node,
             `${icon} ${ev.tool}${ev.input ? ': ' + short(ev.input, 90) : ''}`);
   }

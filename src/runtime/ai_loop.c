@@ -198,8 +198,8 @@ static void summarize_tool_input(const char *tool, const cJSON *input,
         return;
     }
 
-    /* for the rest: path / pattern, whichever is more relevant */
-    const char *keys[] = { "path", "pattern", "command" };
+    /* for the rest: path / pattern / url, whichever is more relevant */
+    const char *keys[] = { "path", "pattern", "url", "command" };
     for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(input, keys[k]);
         if (cJSON_IsString(v) && v->valuestring[0]) {

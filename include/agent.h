@@ -92,6 +92,20 @@ typedef struct {
     int  allowlist_count;
 
     /*
+     * The hosts the fetch tool may read from; each covers its subdomains.
+     *
+     * Empty = any public host, the opposite of the command allowlist above, and
+     * on purpose: reading a page is not the same risk as running a program. An
+     * agent that handles something private is the one that needs a list here,
+     * because a URL can carry data out.
+     *
+     * Not the same as the proxy's list in pixelgo-ops. That one says where the
+     * machine may connect; this one says where this agent may.
+     */
+    char fetch_hosts[MAX_ALLOWLIST][MAX_STR];
+    int  fetch_host_count;
+
+    /*
      * Tools that require the human to approve each call before it runs.
      * Empty = the agent runs unsupervised (the previous behavior).
      *

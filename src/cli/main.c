@@ -9,6 +9,7 @@
 #include "http_server.h"
 #include "web_api.h"
 #include "daemon.h"
+#include "fetch.h"
 #include "access.h"
 #include "shutdown.h"
 #include "jobs.h"
@@ -34,9 +35,11 @@ static void print_usage(void) {
         "  agent add worker <workspace> <agent_id> <command> [args...]\n"
         "  agent add ai     <workspace> <agent_id> <provider> <model> <system_prompt> <tool1,tool2,...> [cmd1,cmd2,...]\n"
         "                   provider: anthropic | openai | gemini\n"
-        "                   tools:    read_file, write_file, list_dir, run_command, search_files\n"
+        "                   tools:    read_file, write_file, list_dir, run_command, search_files, fetch\n"
         "                   last argument (optional): commands allowed for run_command, e.g. \"gcc,make\"\n"
         "                   --approve <tool1,tool2>: ask you before those tools run, e.g. \"write_file,run_command\"\n"
+        "                   --fetch-hosts <host1,host2>: the only hosts the fetch tool may read, with their\n"
+        "                                                subdomains. No flag = any public host\n"
         "                   --cache <auto|on|off>: prompt caching for Anthropic agents. No flag inherits\n"
         "                                          PIXELGO_CACHE_MODE if set, otherwise \"auto\" (caches when\n"
         "                                          a second request is likely: the agent has tools, or an\n"
@@ -189,7 +192,8 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
                              const char *approval_csv,
                              const char *data_threshold_str,
                              const char *cache_str,
-                             const char *max_iterations_str) {
+                             const char *max_iterations_str,
+                             const char *fetch_hosts_csv) {
     char ws_path[MAX_PATH_LEN];
     snprintf(ws_path, MAX_PATH_LEN, "%s/%s", BASE_DIR, ws_name);
 
@@ -238,6 +242,26 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
                      MAX_STR, "%s", atok);
             agent.cfg.ai.allowlist_count++;
             atok = strtok(NULL, ",");
+        }
+    }
+
+    /* A mistake here stops the command instead of printing a warning: no hosts
+       means any host, so going on without the list would allow more, not less. */
+    if (fetch_hosts_csv) {
+        char hbuf[4096];
+        snprintf(hbuf, sizeof(hbuf), "%s", fetch_hosts_csv);
+        for (char *h = strtok(hbuf, ","); h; h = strtok(NULL, ",")) {
+            if (!fetch_host_valid(h) || agent.cfg.ai.fetch_host_count >= MAX_ALLOWLIST) {
+                fprintf(stderr, "--fetch-hosts: '%s' cannot be used. Give at most %d plain "
+                                "host names, e.g. \"example.com,example.org\"\n",
+                        h, MAX_ALLOWLIST);
+                return 1;
+            }
+            snprintf(agent.cfg.ai.fetch_hosts[agent.cfg.ai.fetch_host_count++], MAX_STR, "%s", h);
+        }
+        if (agent.cfg.ai.fetch_host_count == 0) {
+            fprintf(stderr, "--fetch-hosts: no host given\n");
+            return 1;
         }
     }
 
@@ -629,6 +653,7 @@ int main(int argc, char **argv) {
                 const char *data_threshold = NULL;
                 const char *cache = NULL;
                 const char *max_iterations = NULL;
+                const char *fetch_hosts = NULL;
                 for (int i = 10; i < argc; i++) {
                     if (strcmp(argv[i], "--approve") == 0 && i + 1 < argc) {
                         approve = argv[++i];
@@ -638,13 +663,15 @@ int main(int argc, char **argv) {
                         cache = argv[++i];
                     } else if (strcmp(argv[i], "--max-iterations") == 0 && i + 1 < argc) {
                         max_iterations = argv[++i];
+                    } else if (strcmp(argv[i], "--fetch-hosts") == 0 && i + 1 < argc) {
+                        fetch_hosts = argv[++i];
                     } else if (!allow) {
                         allow = argv[i];
                     }
                 }
                 return cmd_agent_add_ai(argv[4], argv[5], argv[6], argv[7], argv[8],
                                         argv[9], allow, approve, data_threshold, cache,
-                                        max_iterations);
+                                        max_iterations, fetch_hosts);
             }
         }
         if (strcmp(argv[2], "run") == 0 && argc >= 5) {
