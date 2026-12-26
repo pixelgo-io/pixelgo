@@ -131,10 +131,10 @@ does not write. Only `coder`, `builder` and `tester` can run commands — and on
 
 ## A different model
 
-The default is `claude-sonnet-4-5`. You can change it:
+The default is `claude-sonnet-5-5`. You can change it:
 
 ```bash
-PIXELGO_MODEL=claude-opus-4-1 make demo-reset
+PIXELGO_MODEL=claude-opus-5-6 make demo-reset
 ```
 
 Check the Anthropic console for the models available to you.
@@ -147,9 +147,9 @@ After each graph, you see how much it cost:
 
 ```
 --- cost per agent ---
-  reviewer     x2  anthropic  claude-sonnet-4-5  in=5200  out=800  $0.0276
-  coder        x1  anthropic  claude-sonnet-4-5  in=6100  out=1200 $0.0363
---- total: in=11300 out=2000 cost=$0.0639 ---
+  reviewer     x2  anthropic  claude-sonnet-5-5  in=5200  out=800  $0.0184
+  coder        x1  anthropic  claude-sonnet-5-5  in=6100  out=1200 $0.0242
+--- total: in=11300 out=2000 cost=$0.0426 ---
 ```
 
 The demos are small — a full review costs a few cents.

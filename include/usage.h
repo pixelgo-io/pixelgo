@@ -54,11 +54,8 @@ long usage_cost_micro(llm_provider_id_t provider, const char *model,
  * Same as usage_cost_micro, but also prices the two cache counters:
  *   cache_write_tokens - charged at CACHE_WRITE_MULTIPLIER x the model's
  *                        normal input price (Anthropic: ~1.25x, 5-minute TTL)
- *   cache_read_tokens  - charged at CACHE_READ_MULTIPLIER x the model's
- *                        normal input price (Anthropic: ~0.1x)
- * Both multipliers are fixed by the provider, not the model, so they are not
- * part of the pricing table - they are applied on top of whatever
- * input_per_mtok that table already has for the model.
+ *   cache_read_tokens  - charged at the model's own price for cached input,
+ *                        which is a column of the pricing table
  */
 long usage_cost_micro_cached(llm_provider_id_t provider, const char *model,
                              long input_tokens, long output_tokens,

@@ -7,7 +7,7 @@
 #   reviewer   -> claude  (careful checking)
 #
 # Agents are added with the explicit provider:
-#   pixelgo agent add ai <ws> researcher gemini    gemini-2.0-flash "You are a researcher." "read_file,list_dir"
+#   pixelgo agent add ai <ws> researcher gemini    gemini-3.5-flash-lite "You are a researcher." "read_file,list_dir"
 #   pixelgo agent add ai <ws> architect  anthropic claude-sonnet-5  "You are an architect." "read_file"
 #   pixelgo agent add ai <ws> coder      openai    gpt-4o           "You are a programmer."  "read_file,write_file"
 #   pixelgo agent add ai <ws> reviewer   anthropic claude-sonnet-5  "You are a reviewer."    "read_file"
