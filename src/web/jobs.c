@@ -361,7 +361,7 @@ int job_start_chat(const char *ws_name, const char *agent_id,
     if (rc == 0)
         job_finish_child(&job, 1, reply, "");
     else
-        job_finish_child(&job, 0, "",
+        job_finish_child(&job, 0, "", reply[0] ? reply :
             "the model call failed (check the API key and the log)");
 
     _exit(1);   /* not reached */

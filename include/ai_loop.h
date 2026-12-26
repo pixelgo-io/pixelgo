@@ -64,6 +64,8 @@ int ai_loop_run_ex(agent_t *agent, const char *task, int persist_history);
  * Needed for the web API: there we cannot read from stdout, we need the text in
  * order to send it in the HTTP response.
  * out_size: the buffer size. The response is always NUL-terminated.
+ * When the run fails because the iteration limit was reached, out says so. For
+ * any other failure it is empty and the reason is in the log.
  */
 int ai_loop_run_capture(agent_t *agent, const char *task, int persist_history,
                         char *out, size_t out_size);

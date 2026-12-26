@@ -401,6 +401,13 @@
               sees anything private, give a list: an address can carry data out.</div>
           </div>
           <div class="row">
+            <label>Most iterations</label>
+            <input id="ag-maxiter" type="number" min="1" max="500" step="1" placeholder="same as the others">
+            <div class="hint">One iteration is one call to the model. An agent that writes one
+              answer needs about 2; one that builds and fixes may need 30. Empty = the limit
+              every agent has (PIXELGO_MAX_ITERATIONS, or 40).</div>
+          </div>
+          <div class="row">
             <label>Ask me before these run</label>
             <div class="checks" id="ag-approve">
               <label><input type="checkbox" value="write_file"> write_file</label>
@@ -831,18 +838,22 @@ $('#reset').onclick = async () => {
 };
 
 /* ---------- creating an agent ---------- */
-$('#ag-type').onchange = e => {
-  const ai = e.target.value === 'ai';
+/* Shows the fields that go with what is selected. */
+function syncAgentForm() {
+  const ai = $('#ag-type').value === 'ai';
   $('#ai-fields').style.display = ai ? '' : 'none';
   $('#worker-fields').style.display = ai ? 'none' : '';
-};
-
-$('#ag-tools').onchange = () => {
   const run = $$('#ag-tools input:checked').some(c => c.value === 'run_command');
   $('#allow-row').style.display = run ? '' : 'none';
   const web = $$('#ag-tools input:checked').some(c => c.value === 'fetch');
   $('#hosts-row').style.display = web ? '' : 'none';
-};
+}
+$('#ag-type').onchange = syncAgentForm;
+$('#ag-tools').onchange = syncAgentForm;
+/* After a reload some browsers put the old choices back without a change event,
+   which left fetch checked and its list of sites hidden. pageshow comes after
+   that, and also when the page returns from the back button. */
+window.addEventListener('pageshow', syncAgentForm);
 
 $('#create-agent').onclick = async () => {
   const ws = $('#ag-ws').value, id = $('#ag-id').value.trim();
@@ -858,6 +869,12 @@ $('#create-agent').onclick = async () => {
     body.tools = $$('#ag-tools input:checked').map(c => c.value);
     const allow = $('#ag-allow').value.trim();
     body.allowlist = allow ? allow.split(',').map(s => s.trim()).filter(Boolean) : [];
+    /* Read as text first: for something that is not a number the browser gives
+       an empty value, and going on would silently use the common limit. */
+    const iter = $('#ag-maxiter');
+    if (iter.validity.badInput || (iter.value !== '' && !iter.checkValidity()))
+      return toast('Most iterations must be a whole number from 1 to 500', 'err');
+    if (iter.value !== '') body.max_iterations = Number(iter.value);
     /* Only with fetch checked: a list left in the hidden field is not sent. */
     const hosts = body.tools.includes('fetch') ? $('#ag-hosts').value.trim() : '';
     if (hosts) body.fetch_hosts = hosts.split(',').map(s => s.trim()).filter(Boolean);
@@ -876,7 +893,7 @@ $('#create-agent').onclick = async () => {
       body: JSON.stringify(body)
     });
     toast('Agent created', 'ok');
-    $('#ag-id').value = ''; $('#ag-prompt').value = '';
+    $('#ag-id').value = ''; $('#ag-prompt').value = ''; $('#ag-maxiter').value = '';
     await loadWorkspaces();
     await loadAgentList();
   } catch (e) { toast(e.message, 'err'); }
@@ -896,6 +913,7 @@ async function loadAgentList() {
       <div class="meta">${a.type === 'ai'
         ? esc(a.provider + ' · ' + a.model) + (alen(a.tools) ? ' · tools: ' + esc(a.tools.join(', ')) : ' · no tools')
           + (alen(a.fetch_hosts) ? ' · sites: ' + esc(a.fetch_hosts.join(', ')) : '')
+          + (num(a.max_iterations) > 0 ? ' · iterations: ' + num(a.max_iterations) : '')
         : esc(a.command)}</div>
     </div>`).join('');
 }

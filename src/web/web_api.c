@@ -152,6 +152,11 @@ static void route_agents_list(const http_req_t *req, http_res_t *res) {
                 cJSON_AddItemToArray(allow, cJSON_CreateString(a->cfg.ai.run_command_allowlist[j]));
             cJSON_AddItemToObject(o, "allowlist", allow);
 
+            /* Only when the agent has its own; without it the common limit
+               applies, and that is not this agent's to report. */
+            if (a->cfg.ai.max_iterations > 0)
+                cJSON_AddNumberToObject(o, "max_iterations", a->cfg.ai.max_iterations);
+
             cJSON *hosts = cJSON_CreateArray();
             for (int j = 0; j < a->cfg.ai.fetch_host_count; j++)
                 cJSON_AddItemToArray(hosts, cJSON_CreateString(a->cfg.ai.fetch_hosts[j]));
