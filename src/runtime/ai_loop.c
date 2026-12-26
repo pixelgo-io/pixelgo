@@ -793,23 +793,10 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
         }
 
         /* We persist to <agent_dir>/_usage.json, so the orchestrator and the web can
-           sum usage across the whole graph. */
-        char upath[MAX_PATH_LEN + 24];
-        snprintf(upath, sizeof(upath), "%s/_usage.json", agent->dir);
-        FILE *uf = fopen(upath, "w");
-        if (uf) {
-            fprintf(uf,
-                "{\"agent\":\"%s\",\"provider\":\"%s\",\"model\":\"%s\","
-                "\"input_tokens\":%ld,\"output_tokens\":%ld,"
-                "\"cache_write_tokens\":%ld,\"cache_read_tokens\":%ld,"
-                "\"cost_micro_usd\":%ld}\n",
-                agent->id, provider_to_string(agent->cfg.ai.provider),
-                agent->cfg.ai.model,
-                total_usage.input_tokens, total_usage.output_tokens,
-                total_usage.cache_write_tokens, total_usage.cache_read_tokens,
-                total_usage.cost_micro_usd);
-            fclose(uf);
-        }
+           sum usage across the whole graph. A node visited again in the same run
+           adds to it. */
+        usage_write_visit(agent->dir, agent->id, agent->run_id,
+                          agent->cfg.ai.provider, agent->cfg.ai.model, &total_usage);
     }
 
     /* We save the conversation so it is available on the next run. We save on

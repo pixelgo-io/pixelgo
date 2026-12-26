@@ -1032,7 +1032,7 @@ function short(s, n) {
 
 /* Applies an event to the graph. */
 function applyEvent(ev) {
-  const usd = m => '$' + (m / 1e6).toFixed(m > 0 && m < 10000 ? 4 : 2);
+  const usd = m => '$' + (m / 1e6).toFixed(m > 0 && m < 1e6 ? 4 : 2);
 
   if (ev.t === 'approval_needed') {
     logLine('tool', ev.ms, ev.node, `⏸ waiting for your approval: ${ev.tool}`);
@@ -1447,7 +1447,7 @@ $('#run-flow').onclick = async () => {
     const outs = j.outputs || [];
     // num() on the way in, so a field that arrives as a string becomes a
     // number here rather than reaching the page as text.
-    const usd = v => { const m = num(v); return '$' + (m / 1e6).toFixed((m > 0 && m < 10000) ? 4 : 2); };
+    const usd = v => { const m = num(v); return '$' + (m / 1e6).toFixed((m > 0 && m < 1e6) ? 4 : 2); };
 
     // Cost summary - this is the demonstration: what it REALLY cost vs everything on the expensive model
     let summary = '';
@@ -1478,7 +1478,7 @@ $('#run-flow').onclick = async () => {
     $('#flow-outputs').innerHTML = summary + (outs.length
       ? outs.map(o => {
           const meta = o.model
-            ? `<div class="node-cost">${esc(o.model)} · ${num(o.input_tokens)} in · ${num(o.output_tokens)} out · ${usd(o.cost_micro_usd)}</div>`
+            ? `<div class="node-cost">${esc(o.model)}${num(o.visits) > 1 ? ` · ran ${num(o.visits)} times` : ''} · ${num(o.input_tokens)} in · ${num(o.output_tokens)} out · ${usd(o.cost_micro_usd)}</div>`
             : '';
           return `<div class="row"><label>${esc(o.node)}</label>${meta}<pre>${esc(o.output || '(no output)')}</pre></div>`;
         }).join('')

@@ -432,61 +432,42 @@ int job_start_flow(const char *ws_name, const char *flow_file,
             cJSON_AddStringToObject(no, "output", "");
         }
 
-        /* the node's cost, from _usage.json */
-        snprintf(path, sizeof(path), "%s/_usage.json", a->dir);
-        FILE *uf = fopen(path, "r");
-        if (uf) {
-            char ubuf[1024];
-            size_t un = fread(ubuf, 1, sizeof(ubuf) - 1, uf);
-            ubuf[un] = 0;
-            fclose(uf);
+        /* what the node cost: every visit made to it in this run */
+        usage_t u = {0};
+        char model[MAX_STR] = "";
+        llm_provider_id_t prov = LLM_PROVIDER_UNKNOWN;
+        int visits = 0;
+        if (usage_read_dir(a->dir, &u, model, sizeof(model), &prov, &visits)) {
+            cJSON_AddStringToObject(no, "model", model);
+            cJSON_AddNumberToObject(no, "visits", (double)visits);
+            cJSON_AddNumberToObject(no, "input_tokens", (double)u.input_tokens);
+            cJSON_AddNumberToObject(no, "output_tokens", (double)u.output_tokens);
+            cJSON_AddNumberToObject(no, "cache_write_tokens", (double)u.cache_write_tokens);
+            cJSON_AddNumberToObject(no, "cache_read_tokens", (double)u.cache_read_tokens);
+            cJSON_AddNumberToObject(no, "cost_micro_usd", (double)u.cost_micro_usd);
 
-            cJSON *u = cJSON_Parse(ubuf);
-            if (u) {
-                cJSON *in   = cJSON_GetObjectItemCaseSensitive(u, "input_tokens");
-                cJSON *o    = cJSON_GetObjectItemCaseSensitive(u, "output_tokens");
-                cJSON *cw   = cJSON_GetObjectItemCaseSensitive(u, "cache_write_tokens");
-                cJSON *cr   = cJSON_GetObjectItemCaseSensitive(u, "cache_read_tokens");
-                cJSON *cost = cJSON_GetObjectItemCaseSensitive(u, "cost_micro_usd");
-                char model[MAX_STR] = "";
-                char prov_str[MAX_STR] = "";
-                json_get_string(u, "model", model, sizeof(model));
-                json_get_string(u, "provider", prov_str, sizeof(prov_str));
-
-                long li  = cJSON_IsNumber(in)   ? (long)in->valuedouble   : 0;
-                long lo  = cJSON_IsNumber(o)    ? (long)o->valuedouble    : 0;
-                long lcw = cJSON_IsNumber(cw)   ? (long)cw->valuedouble   : 0;
-                long lcr = cJSON_IsNumber(cr)   ? (long)cr->valuedouble   : 0;
-                long lc  = cJSON_IsNumber(cost) ? (long)cost->valuedouble : 0;
-
-                cJSON_AddStringToObject(no, "model", model);
-                cJSON_AddNumberToObject(no, "input_tokens", (double)li);
-                cJSON_AddNumberToObject(no, "output_tokens", (double)lo);
-                cJSON_AddNumberToObject(no, "cache_write_tokens", (double)lcw);
-                cJSON_AddNumberToObject(no, "cache_read_tokens", (double)lcr);
-                cJSON_AddNumberToObject(no, "cost_micro_usd", (double)lc);
-
-                /*
-                 * What this node would have cost with caching off entirely -
-                 * i.e. cache_write/cache_read tokens billed as plain input.
-                 * Computed here (server-side, where the price table lives),
-                 * not in the browser: the JS UI has no pricing data of its
-                 * own, and duplicating pricing.conf into client-side code
-                 * would just be a second place for prices to go stale.
-                 */
-                if (prov_str[0] && model[0]) {
-                    llm_provider_id_t prov = provider_from_string(prov_str);
-                    long no_cache = usage_cost_micro(prov, model, li + lcw + lcr, lo);
-                    cJSON_AddNumberToObject(no, "cost_no_cache_micro_usd", (double)no_cache);
-                    total_no_cache += no_cache;
-                } else {
-                    total_no_cache += lc;   /* no price info -> assume no difference */
-                }
-
-                total_in += li; total_out += lo; total_cost += lc;
-                total_cache_write += lcw; total_cache_read += lcr;
-                cJSON_Delete(u);
+            /*
+             * What this node would have cost with caching off entirely -
+             * i.e. cache_write/cache_read tokens billed as plain input.
+             * Computed here (server-side, where the price table lives),
+             * not in the browser: the JS UI has no pricing data of its
+             * own, and duplicating pricing.conf into client-side code
+             * would just be a second place for prices to go stale.
+             */
+            if (prov != LLM_PROVIDER_UNKNOWN && model[0]) {
+                long no_cache = usage_cost_micro(prov, model,
+                    u.input_tokens + u.cache_write_tokens + u.cache_read_tokens,
+                    u.output_tokens);
+                cJSON_AddNumberToObject(no, "cost_no_cache_micro_usd", (double)no_cache);
+                total_no_cache += no_cache;
+            } else {
+                total_no_cache += u.cost_micro_usd;   /* no price info -> assume no difference */
             }
+
+            total_in += u.input_tokens; total_out += u.output_tokens;
+            total_cost += u.cost_micro_usd;
+            total_cache_write += u.cache_write_tokens;
+            total_cache_read += u.cache_read_tokens;
         }
         cJSON_AddItemToArray(outputs, no);
     }

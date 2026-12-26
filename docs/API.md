@@ -358,8 +358,13 @@ So usage is reported only when the caller names a workspace:
     run, which is not the same as agents that ran and cost nothing.
   - `totals` — `input_tokens`, `output_tokens`, `cache_write_tokens`,
     `cache_read_tokens`, `cost_micro_usd`, summed over the agents reporting.
-  - `agents` — array: `id`, `provider`, `model`, and the same five numbers for
-    that agent.
+  - `agents` — array: `id`, `provider`, `model`, `visits`, and the same five
+    numbers for that agent.
+
+The numbers cover each agent's **last run**. In a graph that is every visit made
+to the agent in that run, added up, and `visits` says how many there were. When a
+graph starts, the usage of all its nodes is cleared, so a node the run never
+reaches is not reported with an older cost.
 
 Cost is in micro-dollars (1 USD = 1,000,000), as integers, because summing
 floating-point cents across a graph loses money that then has to be explained.
@@ -424,8 +429,8 @@ A job's state.
 
 - `200` — `{"id": string, "kind": "chat" | "flow",
   "status": "running" | "done" | "failed", ...}`. When `done`: a `chat` job has
-  `"reply": string`; a `flow` job has `"outputs": [...]` (one entry per node
-  run) and the totals `total_input_tokens`, `total_output_tokens`,
+  `"reply": string`; a `flow` job has `"outputs": [...]` (one entry per node,
+  with `visits` and the cost of all its visits together) and the totals `total_input_tokens`, `total_output_tokens`,
   `total_cache_write_tokens`, `total_cache_read_tokens`,
   `total_cost_micro_usd`, `total_cost_no_cache_micro_usd` (numbers). When
   `failed`: `"error": string`.
