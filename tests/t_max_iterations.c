@@ -272,7 +272,32 @@ static void test_the_web_route_accepts_it(void) {
     }
     ok("the agent was found", found);
 
+    http_req_t req;
+    http_res_t list;
+    memset(&req, 0, sizeof(req));
+    memset(&list, 0, sizeof(list));
+    snprintf(req.method, sizeof(req.method), "GET");
+    snprintf(req.path, sizeof(req.path), "/api/agents");
+    snprintf(req.query, sizeof(req.query), "ws=" UI_WS);
+    web_handler(&req, &list);
+    ok("and the list of agents shows it",
+       list.body && strstr(list.body, "\"max_iterations\":4") != NULL);
+    if (list.body_is_heap && list.body) free(list.body);
+
     remove_ui_ws();
+}
+
+/* The route accepted a limit for days while the form had no field for it, and
+   every test passed. So the form is checked as well. */
+static void test_the_form_has_the_field(void) {
+    section("the form can set it");
+    static char page[262144];
+    FILE *f = fopen("web/index.html", "r");
+    if (!f) { ok("web/index.html can be read", 0); return; }
+    page[fread(page, 1, sizeof(page) - 1, f)] = 0;
+    fclose(f);
+    ok("there is a field", strstr(page, "id=\"ag-maxiter\"") != NULL);
+    ok("and what it holds is sent", strstr(page, "body.max_iterations") != NULL);
 }
 
 int main(void) {
@@ -283,5 +308,6 @@ int main(void) {
     test_no_agent_falls_back();
     test_it_survives_a_save_and_load();
     test_the_web_route_accepts_it();
+    test_the_form_has_the_field();
     return t_report("max_iterations");
 }

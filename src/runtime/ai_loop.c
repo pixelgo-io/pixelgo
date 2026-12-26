@@ -431,7 +431,8 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
        problem is not the history and looping would only burn iterations. */
     int length_retry_done = 0;
 
-    for (int iter = 0; iter < max_iterations; iter++) {
+    int iter;
+    for (iter = 0; iter < max_iterations; iter++) {
         /*
          * Do not start another model call into a shutdown. A chat job runs this
          * loop in the job process itself, so this is where that job hears the
@@ -767,13 +768,24 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
         provider_response_free(&presp);
     }
 
-    if (rc != 0 && !shutdown_stop)
-        LOG_E("ai_loop: agent=%s stopped without a final response "
-              "(provider error, or the %d-iteration limit was reached - "
-              "raise it with %s)",
+    /* Every other way out of the loop is a break, so running off its end means
+       one thing. It is not a failure of the provider, and saying so sent people
+       to look at an API key that was fine. */
+    if (rc != 0 && !shutdown_stop && iter >= max_iterations) {
+        LOG_E("ai_loop: agent=%s stopped without a final response: it reached its "
+              "limit of %d iteration(s) - raise it with %s",
               agent->id, max_iterations,
               limit_from_agent ? "this agent's own max_iterations"
                                : "PIXELGO_MAX_ITERATIONS");
+        if (capture && capture_size)
+            snprintf(capture, capture_size,
+                     "stopped before an answer: %s limit of %d iteration%s was reached",
+                     limit_from_agent ? "this agent's own" : "the common",
+                     max_iterations, max_iterations == 1 ? "" : "s");
+    } else if (rc != 0 && !shutdown_stop) {
+        LOG_E("ai_loop: agent=%s stopped without a final response - "
+              "the reason is above", agent->id);
+    }
 
     /* We report usage: how many tokens, how much it cost. This is the number that
        supports the argument "the cheap model does the volume, the expensive one only
