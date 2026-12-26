@@ -1,4 +1,5 @@
 #include "orchestrator.h"
+#include "history.h"
 #include "agent_run.h"
 #include "shutdown.h"
 #include "log.h"
@@ -9,6 +10,8 @@
 #include <sys/time.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <stdlib.h>
 
 /*
@@ -52,6 +55,15 @@ static int read_agent_output(const agent_t *a, char *out, int out_size) {
 static void clear_agent_output(const agent_t *a) {
     char path[MAX_PATH_LEN + 16];
     snprintf(path, sizeof(path), "%s/_output.txt", a->dir);
+    remove(path);
+}
+
+/* Deletes the message left for this node. A message belongs to the one visit it
+   was written for: left on disk, it is read again by whatever starts the agent
+   next - another run of the graph, or a plain `agent run`. */
+static void clear_agent_input(const agent_t *a) {
+    char path[MAX_PATH_LEN + 16];
+    snprintf(path, sizeof(path), "%s/_input.txt", a->dir);
     remove(path);
 }
 
@@ -99,6 +111,24 @@ static void build_input(workspace_t *ws, const flow_graph_t *g,
         off += (size_t)n;
         if (off >= out_size - 1) break;
     }
+}
+
+const char *orch_node_task(char *out, size_t out_size, const char *initial_task,
+                           int is_entry_step, int visited_before, int has_input) {
+    const char *task = initial_task ? initial_task : "";
+
+    /* the start of the graph: exactly the words the person typed */
+    if (is_entry_step) return initial_task;
+
+    /* it has the task already, from its first visit, in its conversation */
+    if (visited_before && has_input) return "";
+
+    if (!task[0]) return has_input ? "" : NULL;
+
+    snprintf(out, out_size,
+             "The task the whole graph was started with (your part in it is "
+             "described in your own instructions):\n%s", task);
+    return out;
 }
 
 /*
@@ -215,11 +245,16 @@ static void report_costs(workspace_t *ws, const flow_graph_t *g) {
     }
 }
 
-int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial_task) {
+static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
+                                  const char *initial_task) {
     char frontier[MAX_FRONTIER][MAX_STR];
     int frontier_count = 0;
     char completed[MAX_FRONTIER][MAX_STR];
     int completed_count = 0;
+
+    /* which nodes have already run, so a second visit is not told the task twice */
+    char visited[FLOW_MAX_NODES][MAX_STR];
+    int visited_count = 0;
 
     snprintf(frontier[frontier_count++], MAX_STR, "%s", g->entry);
     LOG_I("orch: starting the graph from '%s'", g->entry);
@@ -258,14 +293,21 @@ int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial
                 return -1;
             }
 
+            int has_input = 0;
+            clear_agent_input(a);
             if (step > 0) {
                 char input[16384];
                 build_input(ws, g, frontier[i], input, sizeof(input));
-                if (input[0]) write_agent_input(a, input);
+                if (input[0]) has_input = write_agent_input(a, input);
             }
             clear_agent_output(a);
 
-            const char *base_task = (step == 0) ? initial_task : NULL;
+            char task_text[16384];
+            const char *base_task = orch_node_task(
+                task_text, sizeof(task_text), initial_task, step == 0,
+                in_list(visited, visited_count, a->id), has_input);
+            if (!in_list(visited, visited_count, a->id) && visited_count < FLOW_MAX_NODES)
+                snprintf(visited[visited_count++], MAX_STR, "%s", a->id);
             LOG_I("orch: starting '%s'", a->id);
 
             event_node_start(a->id,
@@ -425,4 +467,57 @@ int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial
     LOG_E("orch: reached the limit of %d steps (possibly a loop that does not close)",
           ORCH_MAX_STEPS);
     return -1;
+}
+
+/* A run's id: the same shape as a job id, and unique for the same reasons. */
+static void generate_run_id(char out[32]) {
+    static int counter = 0;
+    snprintf(out, 32, "%lx%x%x",
+             (unsigned long)time(NULL), (unsigned)getpid(), (unsigned)(counter++));
+}
+
+/*
+ * Gives every agent in the workspace the run's id, runs the graph, and clears
+ * up after it.
+ *
+ * Wrapped rather than done inline because orchestrator_run_inner returns from
+ * six places. A setup that has to be undone at six exits is a leak waiting for
+ * the seventh to be added.
+ *
+ * The run id is what scopes each agent's conversation to this run, so a node
+ * reached a second time continues instead of starting over. See agent.h.
+ *
+ * WHY the histories are deleted on success and kept on failure: on success the
+ * agent's answer is already in _output.txt and its cost in _usage.json, so the
+ * conversation adds nothing and a hundred runs a night would leave a few
+ * hundred files behind. On failure it is the only record of what the agent was
+ * actually told and what it actually said, which is the one time anybody wants
+ * to read it.
+ */
+int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial_task) {
+    char run_id[32];
+    generate_run_id(run_id);
+
+    for (int i = 0; i < ws->agent_count; i++)
+        snprintf(ws->agents[i].run_id, sizeof(ws->agents[i].run_id), "%s", run_id);
+
+    int rc = orchestrator_run_inner(ws, g, initial_task);
+
+    for (int i = 0; i < ws->agent_count; i++) {
+        if (rc == 0) {
+            history_reset(&ws->agents[i]);
+        }
+        /* Either way: whatever a node was told is in its conversation, and the
+           file would otherwise reach the next thing that starts this agent. */
+        clear_agent_input(&ws->agents[i]);
+        /* Cleared either way, so nothing that runs afterwards in this process
+           accidentally writes into this run's conversation. */
+        ws->agents[i].run_id[0] = 0;
+    }
+
+    if (rc != 0)
+        LOG_I("orch: the run's conversations were kept in the agents' "
+              "directories as _history-%s.json", run_id);
+
+    return rc;
 }

@@ -40,10 +40,20 @@ int ai_loop_max_iterations_for(const agent_t *agent, int *from_agent);
  *
  * persist_history:
  *   0 = isolated conversation (one-shot). The history is NOT saved and NOT
- *       loaded. This is how nodes in a graph run: each start is clean.
- *   1 = continuous conversation (chat). The history is loaded from _history.json
- *       at the start and saved at the end, so the model remembers the previous
- *       turns.
+ *       loaded. This is `agent run`: one question, one answer, no trace.
+ *   1 = continuous conversation. The history is loaded at the start and saved
+ *       at the end, so the model remembers the previous turns.
+ *
+ * WHICH FILE that history is, when persist_history is 1, depends on the
+ * agent's run_id (see agent.h):
+ *   - no run_id  -> _history.json, the agent's own ongoing chat with a person.
+ *   - a run_id   -> _history-<run_id>.json, scoped to one graph run, so a node
+ *                   reached twice in that run continues instead of starting
+ *                   over, and two runs of the same graph do not see each other.
+ *
+ * Nodes in a graph therefore run with persist_history=1 and a run_id. They used
+ * to run with 0, which is why a review loop's reviewer had forgotten its own
+ * objection by the time the coder answered it.
  *
  * Returns 0 on success, -1 on error.
  */

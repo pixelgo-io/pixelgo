@@ -234,7 +234,14 @@ Sends a message to an agent. The reply is produced by a background job.
 
 ### `GET /api/history`
 
-An agent's saved conversation history.
+An agent's saved conversation history — the chat it has with a person, which
+is a different conversation from the ones it holds inside a graph run.
+
+An agent can have several conversations at once: its chat (`_history.json`) and
+one per graph run it is taking part in (`_history-<run_id>.json`). This route
+returns the chat. A run's conversation belongs to that run, is deleted when the
+graph finishes successfully, and is kept when a node failed so there is
+something to read afterwards.
 
 - Query: `ws`, `agent` (both required).
 - `200` — array of messages in the provider-neutral format used internally.
@@ -243,7 +250,8 @@ An agent's saved conversation history.
 
 ### `POST /api/history/reset`
 
-Clears an agent's history.
+Clears an agent's chat history. A graph run's conversation is not reachable
+from here and is not affected.
 
 - Body: `{"ws": string, "agent": string}` (both required).
 - `200` — `{"ok": true}`.

@@ -10,7 +10,8 @@
 #define ORCH_MAX_STEPS 50
 
 /* Runs graph `g` over the agents in `ws`, starting from the entry node.
-   `initial_task` is the task given to the first node (may be NULL).
+   `initial_task` is what the person asked for (may be NULL). Every node is told
+   it on its first visit - see orch_node_task.
    At each step:
      1. runs the current node's agent (supervised)
      2. reads its final output (from <agent_dir>/_output.txt)
@@ -19,5 +20,17 @@
    It stops at END, at a dead end, on agent error, or at ORCH_MAX_STEPS.
    Returns 0 if it reached END cleanly, -1 otherwise. */
 int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial_task);
+
+/* The task a node is started with, next to the message in its _input.txt.
+     - in the first step: `initial_task`, word for word
+     - on a later node's first visit: `initial_task`, introduced as the task of
+       the whole graph, so a reviewer does not take "write an article" as an
+       order to write one
+     - on a repeated visit that has a message: "" - the node has the task
+       already, in the conversation it keeps for the run
+   Returns NULL only when there is neither a task nor a message. `out` is the
+   buffer used when the text has to be composed. */
+const char *orch_node_task(char *out, size_t out_size, const char *initial_task,
+                           int is_entry_step, int visited_before, int has_input);
 
 #endif

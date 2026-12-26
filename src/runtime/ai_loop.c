@@ -367,7 +367,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
        combine it with the base task. This way an agent receives both its fixed
        instruction and the previous agent's output. The file is in the current dir
        (the agent runs with chdir into its sandbox). */
-    char effective_task[16384];
+    char effective_task[32768];   /* the task and the message, both in full */
     effective_task[0] = 0;
     {
         char inpath[MAX_PATH_LEN + 24];

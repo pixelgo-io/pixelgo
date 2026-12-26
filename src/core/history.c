@@ -24,11 +24,23 @@ static void history_path(const agent_t *agent, char *out, size_t out_size) {
        chdir), so the path works no matter where the cwd is. Important: the cwd is
        now the SHARED directory, not the agent's - so a relative path would write the
        history into shared/, mixed between agents. */
+    /*
+     * A graph run gets its own file. Without that, a node visited twice in one
+     * run would either start clean (and forget its own last turn) or share the
+     * agent's chat history (and drag an unrelated conversation into the run).
+     * The run id is the only thing that separates those two.
+     */
+    char name[64];
+    if (agent->run_id[0])
+        snprintf(name, sizeof(name), "_history-%s.json", agent->run_id);
+    else
+        snprintf(name, sizeof(name), "%s", HISTORY_FILE);
+
     struct stat st;
     if (agent->dir[0] && stat(agent->dir, &st) == 0 && S_ISDIR(st.st_mode))
-        snprintf(out, out_size, "%s/%s", agent->dir, HISTORY_FILE);
+        snprintf(out, out_size, "%s/%s", agent->dir, name);
     else
-        snprintf(out, out_size, "%s", HISTORY_FILE);
+        snprintf(out, out_size, "%s", name);
 }
 
 cJSON *history_load(const agent_t *agent) {

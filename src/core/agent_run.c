@@ -177,7 +177,14 @@ int agent_start(agent_t *agent, const char *task) {
             _exit(127);
         } else {
             const char *t = task ? task : "Default test task - replace with a real task";
-            int rc = ai_loop_run(agent, t);
+            /*
+             * An agent taking part in a graph run keeps its conversation for
+             * the length of that run, so a node reached a second time
+             * continues rather than starting over. A one-shot has no run id
+             * and stays isolated, which is the behaviour `agent run` has
+             * always had.
+             */
+            int rc = ai_loop_run_ex(agent, t, agent->run_id[0] ? 1 : 0);
             fflush(stdout);
             fflush(stderr);
             _exit(rc == 0 ? 0 : 1);
