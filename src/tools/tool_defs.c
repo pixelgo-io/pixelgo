@@ -87,6 +87,24 @@ static const char *FETCH_DEF =
       "}"
     "}";
 
+static const char *SEND_DEF =
+    "{"
+      "\"name\":\"send\","
+      "\"description\":\"Sends data to a web service: one POST, PUT or PATCH request. Only the hosts listed for this agent can be reached, and a person may be asked first. You cannot set headers. If the service needs a login, give the NAME of a credential; you never see its value. A redirect is not followed. Returns the status and the answer. Do not repeat a request whose result is unclear, it may have been accepted.\","
+      "\"input_schema\":{"
+        "\"type\":\"object\","
+        "\"properties\":{"
+          "\"url\":{\"type\":\"string\",\"description\":\"The complete address\"},"
+          "\"method\":{\"type\":\"string\",\"enum\":[\"POST\",\"PUT\",\"PATCH\"],\"description\":\"POST if left out\"},"
+          "\"json\":{\"type\":\"object\",\"description\":\"The data, as a JSON object. Use this for an API.\"},"
+          "\"body\":{\"type\":\"string\",\"description\":\"The data as text, when it is not JSON\"},"
+          "\"content_type\":{\"type\":\"string\",\"description\":\"Only when it is not JSON or plain text\"},"
+          "\"credential\":{\"type\":\"string\",\"description\":\"The name of the credential to use\"}"
+        "},"
+        "\"required\":[\"url\"]"
+      "}"
+    "}";
+
 const char *tool_def_json(const char *tool_name) {
     if (strcmp(tool_name, "read_file") == 0) return READ_FILE_DEF;
     if (strcmp(tool_name, "write_file") == 0) return WRITE_FILE_DEF;
@@ -94,5 +112,6 @@ const char *tool_def_json(const char *tool_name) {
     if (strcmp(tool_name, "run_command") == 0) return RUN_COMMAND_DEF;
     if (strcmp(tool_name, "search_files") == 0) return SEARCH_FILES_DEF;
     if (strcmp(tool_name, "fetch") == 0) return FETCH_DEF;
+    if (strcmp(tool_name, "send") == 0) return SEND_DEF;
     return NULL; /* unknown tool - ai_loop.c will skip it */
 }

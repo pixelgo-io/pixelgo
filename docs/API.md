@@ -213,7 +213,8 @@ The agents in a workspace.
   `"type": "ai" | "worker"`. An `ai` agent also has `"provider": string`,
   `"model": string`, `"system_prompt": string`, `"tools": [string]`,
   `"allowlist": [string]` (commands `run_command` may run),
-  `"fetch_hosts": [string]` (hosts `fetch` may read; empty = any public host) and
+  `"fetch_hosts": [string]` (hosts `fetch` may read; empty = any public host),
+  `"send_hosts": [string]` (hosts `send` may send to; empty = nowhere) and
   `"approval": [string]` (tools that ask before running). With an iteration
   limit of its own it also has `"max_iterations": number`. A `worker` agent has
   `"command": string`.
@@ -227,7 +228,10 @@ Creates an agent in a workspace.
   For `ai`: `provider` and `model` (required), `system_prompt`, `tools`,
   `allowlist`, `fetch_hosts`, `approval` (optional; arrays of strings).
   `fetch_hosts` takes at most 16 plain host names; anything else in it is `400`,
-  because an empty list means any public host. `max_iterations` (optional,
+  because an empty list means any public host. `send_hosts` (optional) takes at
+  most 16 entries, `host` or `host:port`. An agent with the `send` tool gets
+  `send` added to its `approval` unless the body has `"send_unattended": true`.
+  `max_iterations` (optional,
   number, 1 to 500) is this agent's own limit; without it the common one
   applies. For `worker`:
   `command` (required).

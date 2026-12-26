@@ -176,6 +176,7 @@ static void test_shipped_graphs(void) {
         "demo/03-build-verify.flow", "examples/01-pipeline-review.flow",
         "examples/02-fanout-workers.flow", "examples/03-multi-provider.flow",
         "examples/04-map-reduce.flow", "examples/05-read-and-filter.flow",
+        "examples/06-write-and-send.flow",
     };
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         clean();

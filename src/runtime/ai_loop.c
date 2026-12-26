@@ -1,3 +1,4 @@
+#include "send.h"
 #include "ai_loop.h"
 #include "provider.h"
 #include "tools.h"
@@ -729,8 +730,16 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
             event_tool_call(agent->id, tool_name, arg_summary);
 
             tool_result_t tr;
+            /* For data that is about to leave, the address is not enough to
+               decide on: the person gets the request itself. */
+            char question[1500];
+            if (strcmp(tool_name, "send") == 0)
+                send_describe(input_json, question, sizeof(question));
+            else
+                snprintf(question, sizeof(question), "%s", arg_summary);
+
             if (tool_needs_approval(agent, tool_name) &&
-                !ask_approval(agent->id, tool_name, arg_summary)) {
+                !ask_approval(agent->id, tool_name, question)) {
                 /* Denied: we do not run the tool, but we must still return a
                    tool_result - the protocol requires one per tool_use, and
                    without it the next API call is rejected. Telling the model

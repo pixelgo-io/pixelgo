@@ -9,6 +9,9 @@
 #include "http_server.h"
 #include "web_api.h"
 #include "daemon.h"
+#include "credentials.h"
+#include "send.h"
+#include "tools.h"
 #include "fetch.h"
 #include "access.h"
 #include "shutdown.h"
@@ -35,11 +38,14 @@ static void print_usage(void) {
         "  agent add worker <workspace> <agent_id> <command> [args...]\n"
         "  agent add ai     <workspace> <agent_id> <provider> <model> <system_prompt> <tool1,tool2,...> [cmd1,cmd2,...]\n"
         "                   provider: anthropic | openai | gemini\n"
-        "                   tools:    read_file, write_file, list_dir, run_command, search_files, fetch\n"
+        "                   tools:    read_file, write_file, list_dir, run_command, search_files, fetch, send\n"
         "                   last argument (optional): commands allowed for run_command, e.g. \"gcc,make\"\n"
         "                   --approve <tool1,tool2>: ask you before those tools run, e.g. \"write_file,run_command\"\n"
         "                   --fetch-hosts <host1,host2>: the only hosts the fetch tool may read, with their\n"
         "                                                subdomains. No flag = any public host\n"
+        "                   --send-hosts <host1,host2:port>: the only places the send tool may send to.\n"
+        "                                                    No flag = nowhere\n"
+        "                   --send-unattended: do not ask you before each send\n"
         "                   --cache <auto|on|off>: prompt caching for Anthropic agents. No flag inherits\n"
         "                                          PIXELGO_CACHE_MODE if set, otherwise \"auto\" (caches when\n"
         "                                          a second request is likely: the agent has tools, or an\n"
@@ -193,7 +199,9 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
                              const char *data_threshold_str,
                              const char *cache_str,
                              const char *max_iterations_str,
-                             const char *fetch_hosts_csv) {
+                             const char *fetch_hosts_csv,
+                             const char *send_hosts_csv,
+                             int send_unattended) {
     char ws_path[MAX_PATH_LEN];
     snprintf(ws_path, MAX_PATH_LEN, "%s/%s", BASE_DIR, ws_name);
 
@@ -265,6 +273,22 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
         }
     }
 
+    if (send_hosts_csv) {
+        char hbuf[4096];
+        snprintf(hbuf, sizeof(hbuf), "%s", send_hosts_csv);
+        for (char *h = strtok(hbuf, ","); h; h = strtok(NULL, ",")) {
+            if (!send_host_valid(h) || agent.cfg.ai.send_host_count >= MAX_ALLOWLIST) {
+                fprintf(stderr, "--send-hosts: '%s' cannot be used. Give at most %d hosts, "
+                                "e.g. \"example.com,example.com:8443\"\n", h, MAX_ALLOWLIST);
+                return 1;
+            }
+            snprintf(agent.cfg.ai.send_hosts[agent.cfg.ai.send_host_count++], MAX_STR, "%s", h);
+        }
+    }
+    if (agent_has_tool(&agent, "send") && agent.cfg.ai.send_host_count == 0)
+        fprintf(stderr, "Warning: agent '%s' has the 'send' tool but no --send-hosts "
+                        "-> it will not be able to send anything.\n", agent_id);
+
     agent.cfg.ai.approval_count = 0;
     if (approval_csv && approval_csv[0]) {
         char pbuf[1024];
@@ -276,6 +300,11 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
             agent.cfg.ai.approval_count++;
             ptok = strtok(NULL, ",");
         }
+    }
+
+    if (!tool_default_approvals(&agent, send_unattended)) {
+        fprintf(stderr, "Too many tools in --approve\n");
+        return 1;
     }
 
     /*
@@ -347,8 +376,9 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
     }
     printf("AI agent '%s' added to workspace '%s', dir=%s, tools=%s\n",
            agent_id, ws_name, agent.dir, tools_csv);
-    if (agent.cfg.ai.approval_count > 0)
-        printf("  requires your approval for: %s\n", approval_csv);
+    for (int i = 0; i < agent.cfg.ai.approval_count; i++)
+        printf("%s%s%s", i ? ", " : "  requires your approval for: ",
+               agent.cfg.ai.approval_tools[i], i + 1 == agent.cfg.ai.approval_count ? "\n" : "");
     if (agent.cfg.ai.approve_data_threshold_bytes > 0)
         printf("  requires your approval for requests over %ld bytes\n",
                agent.cfg.ai.approve_data_threshold_bytes);
@@ -619,6 +649,8 @@ int main(int argc, char **argv) {
        inherited by everything that follows: the daemon, the HTTP handlers, and the
        agents' jobs (fork). */
     envfile_load();
+    /* Only the path. What is in the file is read by the send tool, when it sends. */
+    credentials_init();
 
     log_init();
     if (argc < 2) { print_usage(); return 1; }
@@ -654,6 +686,8 @@ int main(int argc, char **argv) {
                 const char *cache = NULL;
                 const char *max_iterations = NULL;
                 const char *fetch_hosts = NULL;
+                const char *send_hosts = NULL;
+                int send_unattended = 0;
                 for (int i = 10; i < argc; i++) {
                     if (strcmp(argv[i], "--approve") == 0 && i + 1 < argc) {
                         approve = argv[++i];
@@ -665,13 +699,18 @@ int main(int argc, char **argv) {
                         max_iterations = argv[++i];
                     } else if (strcmp(argv[i], "--fetch-hosts") == 0 && i + 1 < argc) {
                         fetch_hosts = argv[++i];
+                    } else if (strcmp(argv[i], "--send-hosts") == 0 && i + 1 < argc) {
+                        send_hosts = argv[++i];
+                    } else if (strcmp(argv[i], "--send-unattended") == 0) {
+                        send_unattended = 1;
                     } else if (!allow) {
                         allow = argv[i];
                     }
                 }
                 return cmd_agent_add_ai(argv[4], argv[5], argv[6], argv[7], argv[8],
                                         argv[9], allow, approve, data_threshold, cache,
-                                        max_iterations, fetch_hosts);
+                                        max_iterations, fetch_hosts,
+                                        send_hosts, send_unattended);
             }
         }
         if (strcmp(argv[2], "run") == 0 && argc >= 5) {

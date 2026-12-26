@@ -106,6 +106,14 @@ typedef struct {
     int  fetch_host_count;
 
     /*
+     * The only places the send tool may send to, "host" or "host:port", each
+     * matched exactly. Empty = nowhere, like the command allowlist and unlike
+     * fetch_hosts above: here data leaves on purpose.
+     */
+    char send_hosts[MAX_ALLOWLIST][MAX_STR];
+    int  send_host_count;
+
+    /*
      * Tools that require the human to approve each call before it runs.
      * Empty = the agent runs unsupervised (the previous behavior).
      *

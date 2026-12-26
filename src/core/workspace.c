@@ -133,6 +133,13 @@ int workspace_save(workspace_t *ws) {
                             j + 1 < a->cfg.ai.fetch_host_count ? "," : "");
                 fprintf(f, "\n");
             }
+            if (a->cfg.ai.send_host_count > 0) {
+                fprintf(f, "send_hosts=");
+                for (int j = 0; j < a->cfg.ai.send_host_count; j++)
+                    fprintf(f, "%s%s", a->cfg.ai.send_hosts[j],
+                            j + 1 < a->cfg.ai.send_host_count ? "," : "");
+                fprintf(f, "\n");
+            }
             /*
              * Prompt caching - written only when an explicit --cache was
              * given (UNSET means "no flag", left out entirely so a reload
@@ -367,6 +374,8 @@ int workspace_load(workspace_t *ws, const char *root_dir) {
                 current->cfg.ai.allowlist_count = split(val, ',', current->cfg.ai.run_command_allowlist, MAX_ALLOWLIST);
             else if (strcmp(key, "fetch_hosts") == 0)
                 current->cfg.ai.fetch_host_count = split(val, ',', current->cfg.ai.fetch_hosts, MAX_ALLOWLIST);
+            else if (strcmp(key, "send_hosts") == 0)
+                current->cfg.ai.send_host_count = split(val, ',', current->cfg.ai.send_hosts, MAX_ALLOWLIST);
             else if (strcmp(key, "cache") == 0) {
                 if (strcmp(val, "on") == 0)       current->cfg.ai.cache_mode = CACHE_MODE_ON;
                 else if (strcmp(val, "off") == 0) current->cfg.ai.cache_mode = CACHE_MODE_OFF;

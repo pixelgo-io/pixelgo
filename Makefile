@@ -36,6 +36,8 @@ SRC = \
 	src/tools/exec_tools.c \
 	src/tools/fetch_tool.c \
 	src/tools/html_text.c \
+	src/tools/send_tool.c \
+	src/core/credentials.c \
 	src/tools/registry.c \
 	src/tools/tool_defs.c \
 	src/runtime/ai_loop.c \

@@ -17,6 +17,9 @@ tool_result_t tool_search_files(agent_t *agent, const char *input_json);
 /* Implementation - in fetch_tool.c */
 tool_result_t tool_fetch(agent_t *agent, const char *input_json);
 
+/* Implementation - in send_tool.c */
+tool_result_t tool_send(agent_t *agent, const char *input_json);
+
 /*
  * A table-driven registry. Adding a new tool = a single line here (plus its
  * definition in tool_defs.c so the model "sees" it). There is no need to modify
@@ -29,6 +32,7 @@ static const tool_entry_t tool_registry[] = {
     { "run_command",  tool_run_command  },
     { "search_files", tool_search_files },
     { "fetch",        tool_fetch        },
+    { "send",         tool_send         },
 };
 static const int tool_registry_count =
     (int)(sizeof(tool_registry) / sizeof(tool_registry[0]));
@@ -54,6 +58,14 @@ int tool_needs_approval(agent_t *agent, const char *tool_name) {
         if (strcmp(agent->cfg.ai.approval_tools[i], tool_name) == 0) return 1;
     }
     return 0;
+}
+
+int tool_default_approvals(agent_t *agent, int send_unattended) {
+    if (send_unattended || !agent_has_tool(agent, "send") || tool_needs_approval(agent, "send"))
+        return 1;
+    if (agent->cfg.ai.approval_count >= MAX_TOOLS) return 0;
+    snprintf(agent->cfg.ai.approval_tools[agent->cfg.ai.approval_count++], MAX_STR, "send");
+    return 1;
 }
 
 tool_result_t tool_dispatch(agent_t *agent, const char *tool_name, const char *input_json) {

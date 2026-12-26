@@ -107,6 +107,7 @@ that blocks access outside its directory:
 | `search_files` | searches through files |
 | `run_command` | runs a command (from an explicitly allowed list) |
 | `fetch` | reads a public web page |
+| `send` | posts data to a service you named |
 
 `run_command` has an allowlist: you give exactly the allowed commands, e.g.
 `"make,gcc"`. Everything else is blocked.
@@ -114,6 +115,10 @@ that blocks access outside its directory:
 `fetch` sends nothing but the address: no cookies, no credentials, no data. It
 cannot reach this machine or the local network. `--fetch-hosts` limits an agent
 to the sites you name. See [DOCS.md](DOCS.md#fetch--reading-a-web-page).
+
+`send` can reach only the hosts in `--send-hosts`, and asks you before each
+request. Passwords and tokens stay in `credentials.conf`; the agent knows only
+their names. See [DOCS.md](DOCS.md#send--posting-data-to-a-service).
 
 ## selfhost: pixelgo develops itself
 
