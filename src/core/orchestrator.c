@@ -181,8 +181,8 @@ const char *orch_node_task(char *out, size_t out_size, const char *initial_task,
  * this report cannot disagree about what is in the file - see usage.h.
  */
 static int read_agent_usage(const agent_t *a, usage_t *out, char *model, size_t model_size,
-                            llm_provider_id_t *provider) {
-    return usage_read_dir(a->dir, out, model, model_size, provider);
+                            llm_provider_id_t *provider, int *visits) {
+    return usage_read_dir(a->dir, out, model, model_size, provider, visits);
 }
 
 /*
@@ -215,7 +215,8 @@ static void report_costs(workspace_t *ws, const flow_graph_t *g) {
         usage_t u;
         char model[MAX_STR] = "";
         llm_provider_id_t prov = LLM_PROVIDER_UNKNOWN;
-        if (!read_agent_usage(a, &u, model, sizeof(model), &prov)) continue;
+        int visits = 0;
+        if (!read_agent_usage(a, &u, model, sizeof(model), &prov, &visits)) continue;
 
         have_any = 1;
         usage_add(&total, &u);
@@ -223,13 +224,13 @@ static void report_costs(workspace_t *ws, const flow_graph_t *g) {
         char cost[24];
         usage_format_cost(u.cost_micro_usd, cost, sizeof(cost));
         if (u.cache_write_tokens || u.cache_read_tokens) {
-            LOG_I("  %-16s %-10s %-22s in=%-7ld out=%-6ld cache_w=%-6ld cache_r=%-6ld %s",
-                  a->id, provider_to_string(prov), model,
+            LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld cache_w=%-6ld cache_r=%-6ld %s",
+                  a->id, visits, provider_to_string(prov), model,
                   u.input_tokens, u.output_tokens,
                   u.cache_write_tokens, u.cache_read_tokens, cost);
         } else {
-            LOG_I("  %-16s %-10s %-22s in=%-7ld out=%-6ld %s",
-                  a->id, provider_to_string(prov), model,
+            LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld %s",
+                  a->id, visits, provider_to_string(prov), model,
                   u.input_tokens, u.output_tokens, cost);
         }
 
@@ -307,6 +308,11 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
 
     arrivals_t arr;
     memset(&arr, 0, sizeof(arr));
+
+    /* what each node had used by the end of its previous visit: the files hold
+       the sum, and the event for a visit reports that visit alone */
+    usage_t before[FLOW_MAX_NODES];
+    memset(before, 0, sizeof(before));
 
     /* a node whose edges are all conditional and none matched */
     char stuck[MAX_STR] = "";
@@ -392,8 +398,16 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 failed = 1;
             } else {
                 /* node finished successfully: we report the cost and duration */
-                usage_t u = {0};
-                read_agent_usage(running[i], &u, NULL, 0, NULL);
+                usage_t sum = {0}, u;
+                read_agent_usage(running[i], &sum, NULL, 0, NULL, NULL);
+                u = sum;
+                int n = node_index(g, running[i]->id);
+                if (n >= 0) {
+                    u.input_tokens   -= before[n].input_tokens;
+                    u.output_tokens  -= before[n].output_tokens;
+                    u.cost_micro_usd -= before[n].cost_micro_usd;
+                    before[n] = sum;
+                }
                 event_node_done(running[i]->id, u.input_tokens, u.output_tokens,
                                 u.cost_micro_usd, (long)(now_ms() - step_start));
             }
@@ -531,7 +545,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 agent_t *a = workspace_find_agent(ws, g->nodes[i]);
                 if (!a) continue;
                 usage_t u = {0};
-                if (read_agent_usage(a, &u, NULL, 0, NULL)) usage_add(&grand, &u);
+                if (read_agent_usage(a, &u, NULL, 0, NULL, NULL)) usage_add(&grand, &u);
             }
             event_graph_done(grand.cost_micro_usd, (long)(now_ms() - graph_start));
 
@@ -577,6 +591,13 @@ int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial
 
     for (int i = 0; i < ws->agent_count; i++)
         snprintf(ws->agents[i].run_id, sizeof(ws->agents[i].run_id), "%s", run_id);
+
+    /* Every node of this graph starts at zero, including the ones this run will
+       not reach. Agents that are not in the graph keep what they have. */
+    for (int i = 0; i < g->node_count; i++) {
+        agent_t *a = workspace_find_agent(ws, g->nodes[i]);
+        if (a) usage_clear_dir(a->dir);
+    }
 
     int rc = orchestrator_run_inner(ws, g, initial_task);
 

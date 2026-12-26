@@ -1005,12 +1005,14 @@ After each graph run, you see:
 
 ```
 --- cost per agent ---
-  researcher       gemini     gemini-2.0-flash   in=200000  out=5000   $0.02
-  architect        anthropic  claude-sonnet-4-5  in=10000   out=3000   $0.07
---- total: in=210000 out=8000 cost=$0.10 ---
---- if the whole graph had run on claude-sonnet-4-5: $0.75 ---
---- SAVINGS: $0.65 (88%) ---
+  researcher       x1  gemini     gemini-2.0-flash   in=200000  out=5000   $0.0220
+  architect        x1  anthropic  claude-sonnet-4-5  in=10000   out=3000   $0.0750
+--- total: in=210000 out=8000 cost=$0.0970 ---
+--- if the whole graph had run on claude-sonnet-4-5: $0.7500 ---
+--- SAVINGS: $0.6530 (88%) ---
 ```
+
+`x1` is how many times the node ran; its numbers cover all of those visits.
 
 The same information appears in the web interface, after a graph run.
 
@@ -1026,7 +1028,9 @@ Each provider reports usage differently:
 
 The adapters normalize them. An agent can make several calls in one run
 (tool_use -> result -> tool_use -> ...), so usage is **summed** over the whole
-loop and written to `<agent_dir>/_usage.json`. The orchestrator totals them.
+loop and written to `<agent_dir>/_usage.json`. A node visited more than once in a
+graph run adds each visit to that file, and the file starts again with the next
+run. The orchestrator totals them, so the total is every visit of this run.
 
 ### Pricing (`pricing.conf`)
 

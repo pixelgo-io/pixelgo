@@ -64,7 +64,8 @@ long usage_cost_micro_cached(llm_provider_id_t provider, const char *model,
                              long input_tokens, long output_tokens,
                              long cache_write_tokens, long cache_read_tokens);
 
-/* Formats the cost for display: "$0.0342". out must be >= 16 bytes. */
+/* Formats the cost for display: "$0.0342", or "$1.25" from one dollar up.
+   out must be >= 16 bytes. */
 void usage_format_cost(long cost_micro_usd, char *out, size_t out_size);
 
 /*
@@ -87,11 +88,26 @@ long usage_cost_if_all_on(llm_provider_id_t provider, const char *model,
  * _usage.json, and the symptom would be a cost report and a route disagreeing
  * about the bill.
  *
- * `model` and `provider` are optional: pass NULL for either.
+ * The file covers the agent's last run. In a graph that is every visit made to
+ * it in that run, added up; `visits` says how many. A one-shot is one visit.
+ *
+ * `model`, `provider` and `visits` are optional: pass NULL for any of them.
  */
 int usage_read_dir(const char *agent_dir, usage_t *out,
                    char *model, size_t model_size,
-                   llm_provider_id_t *provider);
+                   llm_provider_id_t *provider, int *visits);
+
+/*
+ * Records one visit in <agent_dir>/_usage.json. When `run_id` is not empty and
+ * the file belongs to the same run, the visit is added to what is there;
+ * otherwise the file starts again. Returns 1 on success.
+ */
+int usage_write_visit(const char *agent_dir, const char *agent_id, const char *run_id,
+                      llm_provider_id_t provider, const char *model,
+                      const usage_t *visit);
+
+/* Forgets an agent's usage, so a node the next run never reaches adds nothing. */
+void usage_clear_dir(const char *agent_dir);
 
 /* The name of the pricing table used (for transparency - prices change). */
 const char *usage_pricing_note(void);

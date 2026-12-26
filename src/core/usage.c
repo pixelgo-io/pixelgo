@@ -196,9 +196,10 @@ void usage_add(usage_t *total, const usage_t *add) {
 void usage_format_cost(long cost_micro_usd, char *out, size_t out_size) {
     if (!out || out_size == 0) return;
 
-    /* Below a tenth of a cent, we show more decimals so it does not look like "$0.00". */
+    /* Below a dollar, four decimals: most runs cost cents, and with two decimals
+       the total does not look like the sum of its parts. */
     double usd = (double)cost_micro_usd / 1000000.0;
-    if (usd > 0 && usd < 0.01)
+    if (cost_micro_usd > 0 && cost_micro_usd < 1000000)
         snprintf(out, out_size, "$%.4f", usd);
     else
         snprintf(out, out_size, "$%.2f", usd);
@@ -220,7 +221,7 @@ const char *usage_pricing_note(void) {
  */
 int usage_read_dir(const char *agent_dir, usage_t *out,
                    char *model, size_t model_size,
-                   llm_provider_id_t *provider) {
+                   llm_provider_id_t *provider, int *visits) {
     if (!agent_dir || !out) return 0;
 
     char path[1024];
@@ -256,6 +257,67 @@ int usage_read_dir(const char *agent_dir, usage_t *out,
         if (json_get_string(o, "provider", p, sizeof(p)))
             *provider = provider_from_string(p);
     }
+    if (visits) {
+        cJSON *v = cJSON_GetObjectItemCaseSensitive(o, "visits");
+        *visits = cJSON_IsNumber(v) ? v->valueint : 1;
+    }
     cJSON_Delete(o);
     return 1;
+}
+
+static int usage_path(const char *agent_dir, char *out, size_t out_size) {
+    return agent_dir &&
+           snprintf(out, out_size, "%s/_usage.json", agent_dir) < (int)out_size;
+}
+
+/* Does the usage on disk belong to the run `run_id`? */
+static int usage_is_from_run(const char *path, const char *run_id) {
+    if (!run_id || !run_id[0]) return 0;
+
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char buf[1024];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = 0;
+    fclose(f);
+
+    cJSON *o = cJSON_Parse(buf);
+    if (!o) return 0;
+    char run[64] = "";
+    json_get_string(o, "run", run, sizeof(run));
+    cJSON_Delete(o);
+    return strcmp(run, run_id) == 0;
+}
+
+int usage_write_visit(const char *agent_dir, const char *agent_id, const char *run_id,
+                      llm_provider_id_t provider, const char *model,
+                      const usage_t *visit) {
+    char path[1024];
+    if (!visit || !usage_path(agent_dir, path, sizeof(path))) return 0;
+
+    usage_t sum = {0};
+    int visits = 0;
+    if (usage_is_from_run(path, run_id))
+        usage_read_dir(agent_dir, &sum, NULL, 0, NULL, &visits);
+    usage_add(&sum, visit);
+    visits++;
+
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+    fprintf(f,
+        "{\"agent\":\"%s\",\"provider\":\"%s\",\"model\":\"%s\","
+        "\"run\":\"%s\",\"visits\":%d,"
+        "\"input_tokens\":%ld,\"output_tokens\":%ld,"
+        "\"cache_write_tokens\":%ld,\"cache_read_tokens\":%ld,"
+        "\"cost_micro_usd\":%ld}\n",
+        agent_id, provider_to_string(provider), model,
+        run_id ? run_id : "", visits,
+        sum.input_tokens, sum.output_tokens,
+        sum.cache_write_tokens, sum.cache_read_tokens, sum.cost_micro_usd);
+    return fclose(f) == 0;
+}
+
+void usage_clear_dir(const char *agent_dir) {
+    char path[1024];
+    if (usage_path(agent_dir, path, sizeof(path))) remove(path);
 }

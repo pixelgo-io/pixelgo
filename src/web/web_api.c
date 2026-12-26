@@ -1387,7 +1387,8 @@ static void route_metrics(const http_req_t *req, http_res_t *res) {
                 /* A missing file is the normal case for an agent that has not
                    run yet. It is skipped rather than reported as zeros, so a
                    reader can tell "has not run" from "ran and cost nothing". */
-                if (!usage_read_dir(a->dir, &uu, model, sizeof(model), &prov))
+                int visits = 0;
+                if (!usage_read_dir(a->dir, &uu, model, sizeof(model), &prov, &visits))
                     continue;
 
                 reported++;
@@ -1397,6 +1398,7 @@ static void route_metrics(const http_req_t *req, http_res_t *res) {
                 cJSON_AddStringToObject(e, "id", a->id);
                 cJSON_AddStringToObject(e, "provider", provider_to_string(prov));
                 cJSON_AddStringToObject(e, "model", model);
+                cJSON_AddNumberToObject(e, "visits", (double)visits);
                 cJSON_AddNumberToObject(e, "input_tokens", (double)uu.input_tokens);
                 cJSON_AddNumberToObject(e, "output_tokens", (double)uu.output_tokens);
                 cJSON_AddNumberToObject(e, "cache_write_tokens",
