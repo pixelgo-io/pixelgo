@@ -24,8 +24,8 @@
  * things that make the difference between a channel you can rely on and one
  * that eats a running server's socket or hands the API to the wrong user:
  *
- *   - the mode is 0600, because on this channel the filesystem IS the access
- *     control; there is no loopback bind to hide behind
+ *   - the mode is 0600, so no other user can even connect; what the same user
+ *     may do is up to the access code, tested in t_access.c
  *   - a socket file held by a LIVE server is never taken away
  *   - a socket file left by a dead one is cleaned up, since it looks identical
  *   - the file does not outlive the server
@@ -61,13 +61,22 @@ static int sock_connect(const char *path) {
  * header as given, which is the point of two of the tests below.
  */
 static int request_status(const char *path, const char *host, const char *route) {
+    /* The code, from the file the server leaves when it has no terminal. */
+    char link[320], line[256] = "";
+    snprintf(link, sizeof(link), "%s/link", g_dir);
+    FILE *lf = fopen(link, "r");
+    if (lf) { if (!fgets(line, sizeof(line), lf)) line[0] = 0; fclose(lf); }
+    line[strcspn(line, "\n")] = 0;
+    const char *code = strstr(line, "#code=");
+    code = code ? code + strlen("#code=") : "";
     int fd = sock_connect(path);
     if (fd < 0) return -1;
 
     char req[512];
     int n = snprintf(req, sizeof(req),
-                     "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n",
-                     route, host);
+                     "GET %s HTTP/1.1\r\nHost: %s\r\n"
+                     "Authorization: Bearer %s\r\nConnection: close\r\n\r\n",
+                     route, host, code);
     if (write(fd, req, (size_t)n) != n) { close(fd); return -1; }
 
     char buf[256];
@@ -101,6 +110,7 @@ static int start_server(void) {
     if (pid == 0) {
         /* Quiet, and out of the way of the repository's own files. */
         setenv("PIXELGO_UNIX_SOCKET", g_sock, 1);
+        setenv("RUNTIME_DIRECTORY", g_dir, 1);
         setenv("PIXELGO_LOG_LEVEL", "error", 1);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, 1); dup2(devnull, 2); close(devnull); }

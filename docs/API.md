@@ -1,6 +1,6 @@
 # pixelgo HTTP API — contract
 
-**Contract version: 1**
+**Contract version: 2**
 
 This is the written contract for pixelgo's HTTP API: every route, what it
 accepts, what it returns, and how large the answer can be. It exists for two
@@ -55,6 +55,12 @@ on one side only.
   check exists to stop a browser being used by a third-party page to drive
   this API, and to defeat DNS rebinding. Accepted names are `localhost` and
   `127.0.0.1` on the bound port, plus anything in `PIXELGO_ALLOWED_HOSTS`.
+- **401 is answered before routing and applies to every route except** `/`,
+  `/index.html`, `/healthz` and `/readyz`. Every other request must carry
+  `Authorization: Bearer <access code>`, over TCP and over the unix socket
+  alike. Without it, or with a wrong one, the answer is `401 {"error": "..."}`
+  and nothing was done. The server makes a new code at every start; see
+  "The access link" in `DOCS.md`. Like 403, it is not listed per route.
 - **Maximum size** is a hard cap on the response body, errors included. The
   server enforces it for every route in one place; a response that would exceed
   it is replaced by `500 {"error":"response exceeds the contract maximum"}`.

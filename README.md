@@ -54,7 +54,7 @@ Keys can also live in a `.env` file (see `.env.example`):
 ## Web interface (the animated graph)
 
 ```bash
-./pixelgo serve 8080          # opens http://127.0.0.1:8080
+./pixelgo serve 8080          # prints the link to open
 ./pixelgo serve 8080 --daemon # in the background
 ./pixelgo serve status
 ./pixelgo serve stop
@@ -136,8 +136,10 @@ make service-uninstall
 ```
 
 This installs a **user** service, not a system-wide one. That is deliberate:
-the web UI has no authentication, so it binds to `127.0.0.1` only and the
-agents run with your own permissions. There is nothing to gain from root.
+the web UI is for one person, so it binds to `127.0.0.1` only and the agents run
+with your own permissions. There is nothing to gain from root.
+
+A service has no terminal to print its link on. To see it: `pixelgo serve link`.
 
 The installer copies the binary to `~/.local/bin`, keeps data in
 `~/.local/share/pixelgo`, and reads API keys from `~/.config/pixelgo/env`
@@ -157,8 +159,9 @@ tail -f ~/.local/share/pixelgo/pixelgo.log
 On Linux, a user service stops when you log out. To keep it running across
 reboots: `sudo loginctl enable-linger $USER`.
 
-**Do not expose this to a network as is.** If you need remote access, put it
-behind a reverse proxy that handles authentication.
+**Do not expose this to a network as is.** The access code travels unencrypted.
+If you need remote access, put it behind a reverse proxy that handles encryption
+and authentication.
 
 ## Approving what an agent does
 

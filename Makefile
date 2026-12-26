@@ -48,6 +48,7 @@ SRC = \
 	src/web/jobs.c \
 	src/web/events.c \
 	src/web/daemon.c \
+	src/web/access.c \
 	third_party/cJSON/cJSON.c
 
 OBJ = $(SRC:.c=.o)

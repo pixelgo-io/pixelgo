@@ -9,6 +9,7 @@
 #include "http_server.h"
 #include "web_api.h"
 #include "daemon.h"
+#include "access.h"
 #include "shutdown.h"
 #include "jobs.h"
 #include "metrics.h"
@@ -58,6 +59,7 @@ static void print_usage(void) {
         "  serve [port] [--daemon]                        (web interface, default 8080)\n"
         "  serve stop                                     (stop the daemon)\n"
         "  serve status                                   (daemon status)\n"
+        "  serve link                                     (the link to open, for a server without a terminal)\n"
         "\n"
         "  keys                                           (which API keys are configured)\n"
         "  --version                                      (print the version)\n"
@@ -473,6 +475,11 @@ static int cmd_agent_chat(const char *ws_name, const char *agent_id, int reset) 
    frontend and the JSON API, calling exactly the same functions as the CLI. */
 
 static int cmd_serve(int port, int as_daemon) {
+    if (access_init() != 0) {
+        fprintf(stderr, "Could not make an access code, not starting\n");
+        return 1;
+    }
+
     if (as_daemon) {
         /* daemon_start forks; the parent exits, the child continues here */
         if (daemon_start(port) != 0) return 1;
@@ -502,10 +509,12 @@ static int cmd_serve(int port, int as_daemon) {
     if (http_serve(port, web_handler) != 0) {
         fprintf(stderr, "Could not start the server on port %d\n", port);
         metrics_shutdown();
+        access_shutdown();
         daemon_cleanup_pidfile();
         return 1;
     }
     metrics_shutdown();
+    access_shutdown();
     return 0;
 }
 
@@ -665,6 +674,8 @@ int main(int argc, char **argv) {
             return daemon_stop() == 0 ? 0 : 1;
         if (argc >= 3 && strcmp(argv[2], "status") == 0)
             return daemon_status() ? 0 : 1;
+        if (argc >= 3 && strcmp(argv[2], "link") == 0)
+            return access_print_link() == 0 ? 0 : 1;
 
         /* serve [--daemon] [port] - the arguments can come in any order */
         int as_daemon = 0, port = 8080;

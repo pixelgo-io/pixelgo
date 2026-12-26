@@ -57,6 +57,8 @@ typedef struct {
     char query[HTTP_MAX_PATH];    /* what comes after '?', may be empty */
     char host[HTTP_MAX_HOST];     /* Host header, "" if absent          */
     char origin[HTTP_MAX_HOST];   /* Origin header, "" if absent        */
+    char authorization[128];      /* Authorization header, "" if absent;
+                                      erased before a handler runs       */
     char *body;                   /* the request body (JSON on POST) -
                                       NOT owned by the caller, do not free */
     size_t body_len;
@@ -103,7 +105,7 @@ int http_serve(int port, http_handler_fn handler);
  * the Host the client uses is not one we can guess.
  *
  * This is NOT authentication: it stops other web pages, not other local
- * processes. Returns 1 to allow, 0 to refuse with 403.
+ * processes. The access code is what stops those - see access.h. Returns 1 to allow, 0 to refuse with 403.
  */
 int http_origin_allowed(const http_req_t *req, int port);
 

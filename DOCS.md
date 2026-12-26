@@ -1170,12 +1170,39 @@ For a first test without paying: get a **Gemini** key (free), and use
 ## Web interface
 
 ```bash
-pixelgo serve                  # foreground, http://127.0.0.1:8080
+pixelgo serve                  # foreground, port 8080; prints the link to open
 pixelgo serve 3000             # another port
 pixelgo serve --daemon         # in the background (daemon)
 pixelgo serve status           # running? on what pid/port?
 pixelgo serve stop             # stop it, draining the running jobs first
+pixelgo serve link             # the link, for a server without a terminal
 ```
+
+### The access link
+
+pixelgo makes a new access code every time the server starts and prints it as
+part of a link. Open that link and the page works as usual, reloads and new tabs
+included. Every API request without the code is refused with `401`.
+
+Without it, any program on the machine could give pixelgo orders, and that
+includes the agents: one allowed to run only `make` could ask for a second agent
+allowed to run `bash`.
+
+- The code is kept in the server's memory. It is not written to the log, to a
+  workspace or to the environment, and the processes that run agents erase their
+  copy before they start.
+- A server without a terminal, such as a service, writes the link to its runtime
+  directory (`RUNTIME_DIRECTORY`, or `pixelgo/` in `XDG_RUNTIME_DIR`). That
+  directory is in memory, the file is `0600`, commands run by an agent under
+  Landlock cannot read it, and it is removed when the server stops. If there is
+  neither a terminal nor such a directory, the server does not start.
+- Lost the link? Restart the server. There is no way to ask a running one that
+  was started from a terminal.
+- From a script: `curl -H "Authorization: Bearer <code>" ...`.
+
+What it does not stop: a program you started yourself, outside pixelgo, that goes
+looking for the code; and an agent's command on a kernel without Landlock, where
+commands run unconfined. For those, run pixelgo in a VM with pixelgo-ops.
 
 Three tabs: **Chat** (conversation with history, you also see the tools used),
 **Agents** (create workspaces/agents), **Graphs** (Mermaid diagram + run).
@@ -1314,10 +1341,9 @@ no hypervisor and no VM in the way.
 
 Two things about it differ from the TCP side, both on purpose:
 
-**Access control is the filesystem.** The socket is created `0600`, so only the
-user running pixelgo can connect. That is the same trust boundary as the
-loopback bind, expressed without involving the network at all — put the socket
-in a directory you control, not in `/tmp`.
+**The filesystem decides who can connect.** The socket is created `0600`, so only
+the user running pixelgo can — put it in a directory you control, not in `/tmp`.
+The agents run as that same user, so the access code is required here too.
 
 **The `Host`/`Origin` check does not apply.** That check defends a *browser*
 against being talked into reaching the API — a rebound hostname, a form on
@@ -1337,19 +1363,20 @@ deleted or truncated.
 ```bash
 PIXELGO_UNIX_SOCKET=/run/pixelgo/api.sock pixelgo serve 8080
 
-curl --unix-socket /run/pixelgo/api.sock http://localhost/api/workspaces
+curl --unix-socket /run/pixelgo/api.sock -H "Authorization: Bearer <code>" \
+     http://localhost/api/workspaces
 ```
 
 ### Security
 
-- Over TCP, listens **only on 127.0.0.1**. Not exposed on the network, no
-  authentication — it is a local control panel.
+- Over TCP, listens **only on 127.0.0.1**. Not exposed on the network.
+- Every API request needs the access code — see [The access link](#the-access-link).
 - Workspace names with `/` or `..` are rejected.
 - Graphs only from `examples/` (no traversal). Job ids with `..` are rejected.
 - Agents stay sandboxed exactly as in the CLI.
 
-**Do not expose it to the internet as is.** Put it behind a reverse proxy with
-authentication.
+**Do not expose it to the internet as is.** The code travels unencrypted. Put it
+behind a reverse proxy with encryption and authentication.
 
 ### API
 

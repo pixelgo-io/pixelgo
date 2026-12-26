@@ -231,6 +231,14 @@
                     border-left: 2px solid var(--border); }
   .spin { display: inline-block; animation: sp 1s linear infinite; }
 
+  /* --- shown when this page has no valid access code --- */
+  #access-overlay {
+    display: none; position: fixed; inset: 0; z-index: 200;
+    background: var(--bg);
+    align-items: center; justify-content: center;
+  }
+  #access-overlay.show { display: flex; }
+
   /* --- approval dialog: the agent is blocked, waiting for you --- */
   #approval-overlay {
     display: none; position: fixed; inset: 0; z-index: 100;
@@ -499,6 +507,18 @@
 
 <div class="toast" id="toast"></div>
 
+<!-- Shown when the server refuses this page: no access code, or an old one. -->
+<div id="access-overlay">
+  <div class="approval-box">
+    <h3>Open the link from the terminal</h3>
+    <div class="meta">
+      pixelgo prints a new link every time it starts, and only that link opens
+      this page. If you no longer have it, stop pixelgo and start it again.
+      If it runs as a service, <strong>pixelgo serve link</strong> shows it.
+    </div>
+  </div>
+</div>
+
 <!-- Shown when an agent is blocked waiting for your decision. -->
 <div id="approval-overlay">
   <div class="approval-box">
@@ -552,8 +572,38 @@ function toast(msg, kind) {
   setTimeout(() => t.className = 'toast', 2600);
 }
 
+/* ---------- the access code ----------
+   It arrives in the link pixelgo gives when it starts, after the '#', which a
+   browser never sends to a server. It moves from there to this page's own
+   storage, so a reload or a second tab works, and out of the address bar.
+   When the server restarts the stored code is refused, and the dialog asks
+   for the new link. */
+let accessCode = '';
+try { accessCode = localStorage.getItem('pixelgo-code') || ''; } catch (e) {}
+
+function takeCodeFromLink() {
+  const m = /^#code=([0-9a-f]+)$/.exec(location.hash);
+  if (!m) return false;
+  accessCode = m[1];
+  try { localStorage.setItem('pixelgo-code', accessCode); } catch (e) {}
+  history.replaceState(null, '', location.pathname);
+  return true;
+}
+takeCodeFromLink();
+/* The new link opened in a tab that is already here changes only the '#'. */
+window.addEventListener('hashchange', () => { if (takeCodeFromLink()) location.reload(); });
+
+/* Every request goes through here, so none can forget the code. */
+async function request(path, opts) {
+  opts = opts || {};
+  const headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + accessCode });
+  const r = await fetch(path, Object.assign({}, opts, { headers }));
+  if (r.status === 401) $('#access-overlay').classList.add('show');
+  return r;
+}
+
 async function api(path, opts) {
-  const r = await fetch(path, opts);
+  const r = await request(path, opts);
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
   return data;
@@ -1212,7 +1262,7 @@ let dataEditByteCapLoaded = false;
 async function loadDataEditByteCap() {
   if (dataEditByteCapLoaded) return;
   try {
-    const r = await fetch('/api/limits');
+    const r = await request('/api/limits');
     if (r.ok) {
       const data = await r.json();
       if (typeof data.http_max_body === 'number' && data.http_max_body > 0) {
@@ -1262,7 +1312,7 @@ async function showDataEdit(ev) {
   /* Plain fetch, not api(): the source route serves text/plain, not JSON -
      forcing it through api()'s r.json() would throw on a non-JSON body. */
   try {
-    const r = await fetch(`/api/jobs/${encodeURIComponent(dataEditJobId)}/data-edit-source`);
+    const r = await request(`/api/jobs/${encodeURIComponent(dataEditJobId)}/data-edit-source`);
     const text = await r.text();
     $('#data-edit-text').value = r.ok ? text : '';
     if (!r.ok) toast('Could not load the text to review', 'err');

@@ -1,4 +1,5 @@
 #include "daemon.h"
+#include "access.h"
 #include "shutdown.h"
 #include "log.h"
 #include <stdio.h>
@@ -73,6 +74,10 @@ int daemon_start(int port) {
     /* Already running? We do not start two daemons on the same PID file. */
     if (check_not_already_running() != 0) return -1;
 
+    /* While there is still a terminal to show the link on. Later, stdout is
+       the log file. */
+    if (access_announce(port) != 0) return -1;
+
     /* --- fork 1: the parent exits, the child continues --- */
     pid_t pid = fork();
     if (pid < 0) {
@@ -81,7 +86,7 @@ int daemon_start(int port) {
     }
     if (pid > 0) {
         /* parent: announces and exits, so the shell gets the prompt back */
-        printf("Daemon started (pid %d) at http://127.0.0.1:%d\n", (int)pid, port);
+        printf("Daemon started (pid %d)\n", (int)pid);
         printf("  log:  %s\n", DAEMON_LOG_FILE);
         printf("  stop: pixelgo serve stop\n");
         exit(0);
