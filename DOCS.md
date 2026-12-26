@@ -269,7 +269,13 @@ Communication is **synchronous, per edge** (handoff), through files in the sandb
 1. An agent writes its final response to `<agent_dir>/_output.txt`.
 2. The orchestrator reads the output, decides the next node, and writes the
    message to `<next_dir>/_input.txt`.
-3. On startup, the next agent combines its base task with `_input.txt`.
+3. On startup, the next agent combines its task with `_input.txt`. On its first
+   visit the task is the one the graph was started with, so every node knows
+   what was asked for. On a repeated visit it receives only the new message:
+   the task is already in the conversation it keeps for the run.
+
+A message is for one visit. `_input.txt` is deleted before each node starts and
+when the graph ends, so one run never reads what another left behind.
 
 **On fan-in**, the node receives the outputs of ALL predecessors, labeled:
 

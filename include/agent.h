@@ -169,6 +169,25 @@ typedef struct {
         ai_config_t ai;
     } cfg;
 
+    /*
+     * Which graph run this agent is taking part in, or empty.
+     *
+     * Empty is a one-shot (`agent run`) or a chat: the conversation either is
+     * not kept at all or is the agent's single ongoing one.
+     *
+     * Set by the orchestrator for the length of one graph run. It scopes the
+     * agent's conversation to that run, which is what makes a node that is
+     * visited twice remember what it said the first time - a review loop where
+     * the reviewer has forgotten its own objection is not a loop, it is two
+     * unrelated reviews.
+     *
+     * Per RUN rather than for ever, because the two are different mistakes. A
+     * node with no memory cannot hold a conversation. A node that remembers
+     * every run it has ever taken part in brings last week's draft to today's
+     * article, and the bill grows with the history.
+     */
+    char run_id[32];
+
     /* resource limits (common to both types) */
     resource_limits_t limits;
 
