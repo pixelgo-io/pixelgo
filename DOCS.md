@@ -528,12 +528,75 @@ Notion, mermaid.live) to see the graph drawn.
 | `list_dir` | lists a directory | `path` (optional) |
 | `search_files` | searches text recursively (like grep) | `pattern`, `path` (optional) |
 | `run_command` | **runs a command** and returns output + exit code | `command`, `args`, `timeout_seconds` |
+| `fetch` | reads one public web page | `url` |
 
 Tools are given to the agent at creation (CSV list). An agent can use **only** the
 tools explicitly given to it — the dispatcher refuses the rest.
 
 All file operations go through the sandbox: an agent cannot leave its directory
 (not via `..`, not via an absolute path, not via a symlink).
+
+---
+
+## `fetch` — reading a web page
+
+The agent gives an address and gets back what the server sent, as text.
+
+### What is sent
+
+This, and nothing else:
+
+| | |
+|---|---|
+| The request | `GET`, with the path and query of the URL |
+| `Host` | the host in the URL |
+| `User-Agent` | `pixelgo/<version>` — not the agent, the workspace or the machine |
+| `Accept` | the text types the tool can return |
+| `Accept-Encoding` | the compressions it can undo |
+
+No cookies, no `Authorization`, no `Referer`, no body. The tool has one input,
+`url`, so a model has no way to add any of them. A URL with a user name or a
+password in it is refused.
+
+### Where it may go
+
+- `http` and `https` only. `file:///etc/passwd` is refused, not read.
+- Public addresses only: not this machine, not the local network. The address is
+  checked at the moment of connecting, so a public name that points at your
+  router is refused too.
+- Only the agent's own sites, if it has a list:
+
+```bash
+pixelgo agent add ai dev reader anthropic claude-sonnet-5-5 \
+  "You summarize web pages." "fetch" --fetch-hosts "wikipedia.org,example.com"
+```
+
+Each name covers its subdomains. Without a list, any public site can be read —
+the opposite of `run_command`, where an empty list allows nothing.
+
+A redirect is not followed blindly: every new address goes through the same
+checks. At most 5 redirects, and 30 seconds for all of it.
+
+With a proxy configured (`https_proxy`, `http_proxy`, `all_proxy`), every fetch
+goes through it and the proxy decides which addresses a name may lead to. That is
+the case inside a pixelgo-ops VM, where nothing is reachable until you allow it.
+
+### What comes back
+
+Text, HTML, JSON or XML, up to about 30 KB; a longer page is cut and the result
+says so. No JavaScript is run. HTML arrives as markup. The result starts with the
+address and a line saying that the page wrote what follows.
+
+### What it does not protect against
+
+- **The address can carry data out.** An agent that knows a secret can ask for
+  `https://example.com/?d=<secret>`. Every URL is written to the log in full
+  (unless `PIXELGO_LOG_LEVEL` is raised above `info`), the
+  number of fetches is in `GET /api/metrics`, and the list of sites or `--approve
+  fetch` closes it for an agent that handles something private.
+- **A page can try to give the agent orders.** The marking line helps and does
+  not guarantee anything. An agent that reads the web should not also have
+  `run_command`.
 
 ---
 

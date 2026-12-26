@@ -106,9 +106,14 @@ that blocks access outside its directory:
 | `list_dir` | lists a directory |
 | `search_files` | searches through files |
 | `run_command` | runs a command (from an explicitly allowed list) |
+| `fetch` | reads a public web page |
 
 `run_command` has an allowlist: you give exactly the allowed commands, e.g.
 `"make,gcc"`. Everything else is blocked.
+
+`fetch` sends nothing but the address: no cookies, no credentials, no data. It
+cannot reach this machine or the local network. `--fetch-hosts` limits an agent
+to the sites you name. See [DOCS.md](DOCS.md#fetch--reading-a-web-page).
 
 ## selfhost: pixelgo develops itself
 

@@ -14,6 +14,9 @@ tool_result_t tool_list_dir(agent_t *agent, const char *input_json);
 tool_result_t tool_run_command(agent_t *agent, const char *input_json);
 tool_result_t tool_search_files(agent_t *agent, const char *input_json);
 
+/* Implementation - in fetch_tool.c */
+tool_result_t tool_fetch(agent_t *agent, const char *input_json);
+
 /*
  * A table-driven registry. Adding a new tool = a single line here (plus its
  * definition in tool_defs.c so the model "sees" it). There is no need to modify
@@ -25,6 +28,7 @@ static const tool_entry_t tool_registry[] = {
     { "list_dir",     tool_list_dir     },
     { "run_command",  tool_run_command  },
     { "search_files", tool_search_files },
+    { "fetch",        tool_fetch        },
 };
 static const int tool_registry_count =
     (int)(sizeof(tool_registry) / sizeof(tool_registry[0]));

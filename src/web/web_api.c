@@ -1,5 +1,6 @@
 #include "http_server.h"
 #include "web_api.h"
+#include "fetch.h"
 #include "metrics.h"
 #include "usage.h"
 #include "workspace.h"
@@ -151,6 +152,11 @@ static void route_agents_list(const http_req_t *req, http_res_t *res) {
                 cJSON_AddItemToArray(allow, cJSON_CreateString(a->cfg.ai.run_command_allowlist[j]));
             cJSON_AddItemToObject(o, "allowlist", allow);
 
+            cJSON *hosts = cJSON_CreateArray();
+            for (int j = 0; j < a->cfg.ai.fetch_host_count; j++)
+                cJSON_AddItemToArray(hosts, cJSON_CreateString(a->cfg.ai.fetch_hosts[j]));
+            cJSON_AddItemToObject(o, "fetch_hosts", hosts);
+
             cJSON *appr = cJSON_CreateArray();
             for (int j = 0; j < a->cfg.ai.approval_count; j++)
                 cJSON_AddItemToArray(appr, cJSON_CreateString(a->cfg.ai.approval_tools[j]));
@@ -248,6 +254,27 @@ static void route_agent_create(const http_req_t *req, http_res_t *res) {
                 snprintf(agent.cfg.ai.run_command_allowlist[agent.cfg.ai.allowlist_count],
                          MAX_STR, "%s", c->valuestring);
                 agent.cfg.ai.allowlist_count++;
+            }
+        }
+        /*
+         * The hosts fetch may read from. An empty list means any public host,
+         * so an entry that cannot be used is an error and is not skipped:
+         * dropping the only one would open what somebody meant to close.
+         */
+        cJSON *hosts = cJSON_GetObjectItemCaseSensitive(root, "fetch_hosts");
+        if (hosts) {
+            int good = cJSON_IsArray(hosts) && cJSON_GetArraySize(hosts) <= MAX_ALLOWLIST;
+            cJSON *c = NULL;
+            if (good) cJSON_ArrayForEach(c, hosts) {
+                if (!cJSON_IsString(c) || !fetch_host_valid(c->valuestring)) { good = 0; break; }
+                snprintf(agent.cfg.ai.fetch_hosts[agent.cfg.ai.fetch_host_count++],
+                         MAX_STR, "%s", c->valuestring);
+            }
+            if (!good) {
+                cJSON_Delete(root);
+                http_res_error(res, 400, "fetch_hosts must be at most 16 plain host "
+                               "names, like example.com");
+                return;
             }
         }
         /* Tools the human must approve before they run. */
