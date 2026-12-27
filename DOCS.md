@@ -903,6 +903,25 @@ stuck). An agent that fails otherwise can be restarted (AI agents: once).
 
 ---
 
+### How long an answer may be
+
+One answer may have 20,000 tokens, thinking included. That is a ceiling: only
+what the model writes is paid for. Change it for all agents with a variable, in
+`.env` for example (at most 64000):
+
+```bash
+PIXELGO_MAX_OUTPUT_TOKENS=30000
+```
+
+An agent that reaches the limit fails, and the graph stops. The half of the
+answer that was written is not passed on, and a tool call that was cut is not
+run. The live log and the result name the agent and the limit, and its tokens
+are in the cost. The same happens when a model stops at a limit of its own, as
+those of OpenAI and Google do when the variable is not set.
+
+pixelgo waits ten minutes for an answer, and longer in proportion if the limit
+is raised above the default.
+
 ## Data request approval gateway
 
 `--approve` (see the README) gates *what an agent does* — a tool call.

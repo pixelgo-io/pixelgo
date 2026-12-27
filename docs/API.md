@@ -450,7 +450,9 @@ A job's state.
   visits together) and the totals `total_input_tokens`, `total_output_tokens`,
   `total_cache_write_tokens`, `total_cache_read_tokens`,
   `total_cost_micro_usd`, `total_cost_no_cache_micro_usd` (numbers). When
-  `failed`: `"error": string`. `output` is the node's whole text. If the texts
+  `failed`: `"error": string`; a `flow` job then has the same `outputs` and
+  totals, for what ran until the failure, and an entry has `"error": string`
+  when its agent said why it has no answer. `output` is the node's whole text. If the texts
   of all nodes together do not fit in the response, the longest are shortened;
   `output_cut` is then `true` and `output_bytes` is the size of the whole.
 - `400` — invalid id. `404` — no such job.

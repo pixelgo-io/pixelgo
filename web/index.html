@@ -777,7 +777,7 @@ async function waitJob(jobId, onTick) {
     const j = await api('/api/jobs/' + encodeURIComponent(jobId));
     if (onTick) onTick(j, i);
     if (j.status === 'done') return j;
-    if (j.status === 'failed') throw new Error(j.error || 'job failed');
+    if (j.status === 'failed') throw Object.assign(new Error(j.error || 'job failed'), {job: j});
   }
   throw new Error('the job timed out');
 }
@@ -1201,7 +1201,7 @@ function applyEvent(ev) {
   else if (ev.t === 'node_failed') {
     const g = document.getElementById('node-' + cssId(ev.node));
     if (g) { g.classList.remove('running'); g.classList.add('failed'); }
-    logLine('res err', ev.ms, ev.node, `✗ failed: ${short(ev.error, 120)}`);
+    logLine('res err', ev.ms, ev.node, `✗ failed: ${short(ev.error, 300)}`);
   }
 
   else if (ev.t === 'edge_flow') {
@@ -1525,6 +1525,52 @@ async function selectFlow(f) {
   }
 }
 
+/* What the agents of a run wrote and cost. A run that failed has this too. */
+function flowResultHtml(j) {
+  const outs = j.outputs || [];
+  // num() on the way in, so a field that arrives as a string becomes a
+  // number here rather than reaching the page as text.
+  const usd = v => { const m = num(v); return '$' + (m / 1e6).toFixed((m > 0 && m < 1e6) ? 4 : 2); };
+
+  // Cost summary - this is the demonstration: what it REALLY cost vs everything on the expensive model
+  let summary = '';
+  const totalCost = num(j.total_cost_micro_usd);
+  if (totalCost > 0) {
+    // the most expensive model used (by output cost/token)
+    let worst = null, worstRate = 0;
+    outs.forEach(o => {
+      const out = num(o.output_tokens), cost = num(o.cost_micro_usd);
+      if (!out || !cost) return;
+      const rate = cost / (num(o.input_tokens) + out || 1);
+      if (rate > worstRate) { worstRate = rate; worst = o.model; }
+    });
+    const totalTok = num(j.total_input_tokens) + num(j.total_output_tokens);
+    const alt = worstRate * totalTok;
+    const saved = alt - totalCost;
+    const pct = alt > 0 ? Math.round(100 - (totalCost * 100 / alt)) : 0;
+
+    summary = `<div class="cost-summary">
+      <div class="cost-box"><div class="label">Actual cost</div><div class="value">${usd(totalCost)}</div></div>
+      <div class="cost-box"><div class="label">Tokens</div><div class="value">${(totalTok/1000).toFixed(1)}k</div></div>
+      ${saved > 0 ? `
+      <div class="cost-box"><div class="label">All on ${esc(worst || '?')}</div><div class="value">${usd(alt)}</div></div>
+      <div class="cost-box saved"><div class="label">Saved</div><div class="value">${usd(saved)} · ${pct}%</div></div>` : ''}
+    </div>`;
+  }
+
+  return summary + (outs.length
+    ? outs.map(o => {
+        const meta = o.model
+          ? `<div class="node-cost">${esc(o.model)}${num(o.visits) > 1 ? ` · ran ${num(o.visits)} times` : ''} · ${num(o.input_tokens)} in · ${num(o.output_tokens)} out · ${usd(o.cost_micro_usd)}</div>`
+          : '';
+        return `<div class="row"><label>${esc(o.node)}</label>${meta}${o.error
+            ? `<div class="hint" style="color:var(--danger)">${esc(o.error)}</div>`
+            : `<pre>${esc(o.output || '(no output)')}</pre>`}${o.output_cut
+            ? `<div class="hint" style="color:var(--danger)">Cut here: the whole text has ${num(o.output_bytes)} bytes.</div>` : ''}</div>`;
+      }).join('')
+    : '<div class="hint">No output.</div>');
+}
+
 $('#run-flow').onclick = async () => {
   const ws = $('#fl-ws').value;
   if (!ws || !state.flow) return toast('Pick a workspace and graph', 'err');
@@ -1552,51 +1598,13 @@ $('#run-flow').onclick = async () => {
       btn.innerHTML = `<span class="spin">◐</span> running... (${Math.round(i * 0.9)}s)`;
     });
 
-    const outs = j.outputs || [];
-    // num() on the way in, so a field that arrives as a string becomes a
-    // number here rather than reaching the page as text.
-    const usd = v => { const m = num(v); return '$' + (m / 1e6).toFixed((m > 0 && m < 1e6) ? 4 : 2); };
-
-    // Cost summary - this is the demonstration: what it REALLY cost vs everything on the expensive model
-    let summary = '';
-    const totalCost = num(j.total_cost_micro_usd);
-    if (totalCost > 0) {
-      // the most expensive model used (by output cost/token)
-      let worst = null, worstRate = 0;
-      outs.forEach(o => {
-        const out = num(o.output_tokens), cost = num(o.cost_micro_usd);
-        if (!out || !cost) return;
-        const rate = cost / (num(o.input_tokens) + out || 1);
-        if (rate > worstRate) { worstRate = rate; worst = o.model; }
-      });
-      const totalTok = num(j.total_input_tokens) + num(j.total_output_tokens);
-      const alt = worstRate * totalTok;
-      const saved = alt - totalCost;
-      const pct = alt > 0 ? Math.round(100 - (totalCost * 100 / alt)) : 0;
-
-      summary = `<div class="cost-summary">
-        <div class="cost-box"><div class="label">Actual cost</div><div class="value">${usd(totalCost)}</div></div>
-        <div class="cost-box"><div class="label">Tokens</div><div class="value">${(totalTok/1000).toFixed(1)}k</div></div>
-        ${saved > 0 ? `
-        <div class="cost-box"><div class="label">All on ${esc(worst || '?')}</div><div class="value">${usd(alt)}</div></div>
-        <div class="cost-box saved"><div class="label">Saved</div><div class="value">${usd(saved)} · ${pct}%</div></div>` : ''}
-      </div>`;
-    }
-
-    $('#flow-outputs').innerHTML = summary + (outs.length
-      ? outs.map(o => {
-          const meta = o.model
-            ? `<div class="node-cost">${esc(o.model)}${num(o.visits) > 1 ? ` · ran ${num(o.visits)} times` : ''} · ${num(o.input_tokens)} in · ${num(o.output_tokens)} out · ${usd(o.cost_micro_usd)}</div>`
-            : '';
-          return `<div class="row"><label>${esc(o.node)}</label>${meta}<pre>${esc(o.output || '(no output)')}</pre>${o.output_cut
-              ? `<div class="hint" style="color:var(--danger)">Cut here: the whole text has ${num(o.output_bytes)} bytes.</div>` : ''}</div>`;
-        }).join('')
-      : '<div class="hint">No output.</div>');
+    $('#flow-outputs').innerHTML = flowResultHtml(j);
     $('#flow-result').style.display = '';
     toast('Graph finished', 'ok');
   } catch (e) {
     toast(e.message, 'err');
-    $('#flow-outputs').innerHTML = `<div class="hint" style="color:var(--danger)">${esc(e.message)}</div>`;
+    $('#flow-outputs').innerHTML = `<div class="hint" style="color:var(--danger)">${esc(e.message)}</div>`
+      + (e.job && (e.job.outputs || []).length ? flowResultHtml(e.job) : '');
     $('#flow-result').style.display = '';
   } finally {
     btn.disabled = false;

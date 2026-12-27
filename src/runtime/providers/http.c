@@ -42,7 +42,7 @@ int http_post_json(const http_request_t *req, http_response_t *resp) {
     struct curl_buffer buf;
     buf.data = resp->data;
     buf.size = 0;
-    buf.cap  = PROVIDER_RESPONSE_MAX - 1;
+    buf.cap  = PROVIDER_ANSWER_MAX - 1;
 
     curl_easy_setopt(curl, CURLOPT_URL, req->url);
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -52,6 +52,9 @@ int http_post_json(const http_request_t *req, http_response_t *resp) {
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, req->timeout_sec > 0 ? req->timeout_sec : DEFAULT_TIMEOUT_SEC);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    /* Nothing arrives until the whole answer is written. Without this, a router
+       on the way may forget the connection in the meantime. */
+    curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 
     CURLcode res = curl_easy_perform(curl);

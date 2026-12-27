@@ -165,7 +165,11 @@ static int normalize_gemini_response(const agent_t *agent, const char *respbuf,
     cJSON *cont = c0 ? cJSON_GetObjectItemCaseSensitive(c0, "content") : NULL;
     cJSON *parts = cont ? cJSON_GetObjectItemCaseSensitive(cont, "parts") : NULL;
 
-    if (!cJSON_IsArray(parts)) {
+    const cJSON *finish = c0 ? cJSON_GetObjectItemCaseSensitive(c0, "finishReason") : NULL;
+    int cut = cJSON_IsString(finish) && strcmp(finish->valuestring, "MAX_TOKENS") == 0;
+
+    /* Cut while it was still thinking, it has no parts at all. */
+    if (!cJSON_IsArray(parts) && !cut) {
         snprintf(out->stop_reason, sizeof(out->stop_reason), "error");
         snprintf(out->error, sizeof(out->error),
                  "gemini: response without candidates[0].content.parts");
@@ -212,6 +216,10 @@ static int normalize_gemini_response(const agent_t *agent, const char *respbuf,
 
     out->content = neutral;
     snprintf(out->stop_reason, sizeof(out->stop_reason), has_tool ? "tool_use" : "end_turn");
+    if (cut) {
+        int chosen = 0, limit = provider_max_output_tokens(&chosen);
+        provider_mark_cut(out, chosen ? limit : 0);
+    }
 
     /* Usage: Gemini -> usageMetadata.promptTokenCount / candidatesTokenCount */
     cJSON *um = cJSON_GetObjectItemCaseSensitive(resp, "usageMetadata");
@@ -253,6 +261,13 @@ int gemini_call(const agent_t *agent, const char *api_key,
     if (tools && cJSON_GetArraySize(tools) > 0)
         cJSON_AddItemToObject(root, "tools", translate_tools_to_gemini(tools));
 
+    /* Not required here, unlike with Claude: without it the model has its own. */
+    int chosen = 0, limit = provider_max_output_tokens(&chosen);
+    if (chosen) {
+        cJSON *gc = cJSON_AddObjectToObject(root, "generationConfig");
+        cJSON_AddNumberToObject(gc, "maxOutputTokens", limit);
+    }
+
     static char body[PROVIDER_RESPONSE_MAX];
     if (!json_serialize(root, body, sizeof(body))) {
         cJSON_Delete(root);
@@ -272,12 +287,12 @@ int gemini_call(const agent_t *agent, const char *api_key,
     struct curl_slist *headers = NULL;
     headers = curl_slist_append(headers, "content-type: application/json");
 
-    static char respbuf[PROVIDER_RESPONSE_MAX];
+    static char respbuf[PROVIDER_ANSWER_MAX];
     http_request_t req = {
         .url = url,
         .headers = headers,
         .body = body,
-        .timeout_sec = 120
+        .timeout_sec = provider_timeout_sec()
     };
     http_response_t hr = { .data = respbuf };
 

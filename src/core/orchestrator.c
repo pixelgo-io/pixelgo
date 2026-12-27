@@ -49,14 +49,6 @@ static char *read_agent_output(const agent_t *a, size_t max, size_t *total) {
     return handoff_read(path, max, total);
 }
 
-/* Deletes the old output before running, so we do not read a stale result if the
-   agent re-enters the loop and does not write a new one. */
-static void clear_agent_output(const agent_t *a) {
-    char path[MAX_PATH_LEN + 16];
-    snprintf(path, sizeof(path), "%s/_output.txt", a->dir);
-    remove(path);
-}
-
 /* Deletes the message left for this node. A message belongs to the one visit it
    was written for: left on disk, it is read again by whatever starts the agent
    next - another run of the graph, or a plain `agent run`. */
@@ -400,7 +392,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 if (input) has_input = write_agent_input(a, input);
                 free(input);
             }
-            clear_agent_output(a);
+            handoff_clear(a->dir);
 
             int self = node_index(g, frontier[i]);
             if (self >= 0) memset(arr.finished[self], 0, sizeof(arr.finished[self]));
@@ -441,7 +433,9 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             if (agent_wait(running[i]) != 0) {
                 LOG_E("orch: node '%s' failed (status=%d)",
                       running[i]->id, running[i]->status);
-                event_node_failed(running[i]->id, "the agent failed");
+                char why[512];
+                handoff_read_error(running[i]->dir, why, sizeof(why));
+                event_node_failed(running[i]->id, why[0] ? why : "the agent failed");
                 failed = 1;
             } else {
                 /* node finished successfully: we report the cost and duration */
@@ -649,7 +643,10 @@ int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial
        not reach. Agents that are not in the graph keep what they have. */
     for (int i = 0; i < g->node_count; i++) {
         agent_t *a = workspace_find_agent(ws, g->nodes[i]);
-        if (a) usage_clear_dir(a->dir);
+        if (!a) continue;
+        usage_clear_dir(a->dir);
+        /* also of a node this run may not reach: its old answer is not a result */
+        handoff_clear(a->dir);
     }
 
     int rc = orchestrator_run_inner(ws, g, initial_task);

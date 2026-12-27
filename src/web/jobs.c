@@ -407,6 +407,8 @@ int job_start_flow(const char *ws_name, const char *flow_file,
 
     events_close();
 
+    char failure[sizeof(job.error)] = "";   /* the first node that said why */
+
     /* we collect the output AND the cost of each node */
     cJSON *outputs = cJSON_CreateArray();
     long total_in = 0, total_out = 0, total_cost = 0;
@@ -427,6 +429,13 @@ int job_start_flow(const char *ws_name, const char *flow_file,
         cJSON_AddNumberToObject(no, "output_bytes", (double)bytes);
         cJSON_AddBoolToObject(no, "output_cut", text && bytes > strlen(text));
         free(text);
+
+        char why[400];
+        handoff_read_error(a->dir, why, sizeof(why));
+        if (why[0]) {
+            cJSON_AddStringToObject(no, "error", why);
+            if (!failure[0]) snprintf(failure, sizeof(failure), "%.100s: %.390s", a->id, why);
+        }
 
         /* what the node cost: every visit made to it in this run */
         usage_t u = {0};
@@ -500,7 +509,7 @@ int job_start_flow(const char *ws_name, const char *flow_file,
     cJSON_Delete(wrapper);
 
     job_finish_child(&job, rc == 0, result,
-                     rc == 0 ? "" : "the graph failed (see the log)");
+                     rc == 0 ? "" : failure[0] ? failure : "the graph failed (see the log)");
     _exit(1);
 }
 

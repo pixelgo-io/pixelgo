@@ -182,6 +182,11 @@ static int normalize_openai_response(const agent_t *agent, const char *respbuf,
 
     out->content = neutral;
     snprintf(out->stop_reason, sizeof(out->stop_reason), has_tool ? "tool_use" : "end_turn");
+    const cJSON *finish = cJSON_GetObjectItemCaseSensitive(choice0, "finish_reason");
+    if (cJSON_IsString(finish) && strcmp(finish->valuestring, "length") == 0) {
+        int chosen = 0, limit = provider_max_output_tokens(&chosen);
+        provider_mark_cut(out, chosen ? limit : 0);
+    }
 
     /* Usage: OpenAI -> usage.prompt_tokens / usage.completion_tokens */
     cJSON *usage = cJSON_GetObjectItemCaseSensitive(resp, "usage");
@@ -224,6 +229,10 @@ int openai_call(const agent_t *agent, const char *api_key,
     if (tools && cJSON_GetArraySize(tools) > 0)
         cJSON_AddItemToObject(root, "tools", translate_tools_to_openai(tools));
 
+    /* Not required here, unlike with Claude: without it the model has its own. */
+    int chosen = 0, limit = provider_max_output_tokens(&chosen);
+    if (chosen) cJSON_AddNumberToObject(root, "max_completion_tokens", limit);
+
     static char body[PROVIDER_RESPONSE_MAX];
     if (!json_serialize(root, body, sizeof(body))) {
         cJSON_Delete(root);
@@ -241,12 +250,12 @@ int openai_call(const agent_t *agent, const char *api_key,
     headers = curl_slist_append(headers, auth);
     headers = curl_slist_append(headers, "content-type: application/json");
 
-    static char respbuf[PROVIDER_RESPONSE_MAX];
+    static char respbuf[PROVIDER_ANSWER_MAX];
     http_request_t req = {
         .url = "https://api.openai.com/v1/chat/completions",
         .headers = headers,
         .body = body,
-        .timeout_sec = 120
+        .timeout_sec = provider_timeout_sec()
     };
     http_response_t hr = { .data = respbuf };
 

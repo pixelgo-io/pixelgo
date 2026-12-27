@@ -425,6 +425,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
 
     int rc = -1;
     int shutdown_stop = 0;   /* stopped by a drain, not by an error */
+    char reason[512] = "";   /* why there is no answer, for whoever asked for it */
 
     /* We accumulate usage over the whole loop (an agent can make several calls:
        tool_use -> result -> tool_use -> ... -> final response). */
@@ -689,6 +690,20 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
             break;
         }
 
+        /*
+         * The model was stopped before it finished. Half an answer is not an
+         * answer: passed on, it would be reviewed and published as if it were
+         * whole, and half a tool call would run with whatever arrived of its
+         * input. It does not go into the history either, where a tool call
+         * without a result makes the provider refuse the next request.
+         */
+        if (strcmp(presp.stop_reason, "cut") == 0) {
+            snprintf(reason, sizeof(reason), "%s", presp.error);
+            LOG_E("ai_loop: agent=%s did not finish: %s", agent->id, reason);
+            provider_response_free(&presp);
+            break;
+        }
+
         /* We save the full assistant response in the history (preserves tool_use_id). */
         history_add_assistant(messages, content);
 
@@ -791,14 +806,17 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
               agent->id, max_iterations,
               limit_from_agent ? "this agent's own max_iterations"
                                : "PIXELGO_MAX_ITERATIONS");
-        if (capture && capture_size)
-            snprintf(capture, capture_size,
-                     "stopped before an answer: %s limit of %d iteration%s was reached",
-                     limit_from_agent ? "this agent's own" : "the common",
-                     max_iterations, max_iterations == 1 ? "" : "s");
+        snprintf(reason, sizeof(reason),
+                 "stopped before an answer: %s limit of %d iteration%s was reached",
+                 limit_from_agent ? "this agent's own" : "the common",
+                 max_iterations, max_iterations == 1 ? "" : "s");
     } else if (rc != 0 && !shutdown_stop) {
         LOG_E("ai_loop: agent=%s stopped without a final response - "
               "the reason is above", agent->id);
+    }
+    if (reason[0]) {
+        if (capture && capture_size) snprintf(capture, capture_size, "%s", reason);
+        handoff_write_error(agent->dir, reason);
     }
 
     /* We report usage: how many tokens, how much it cost. This is the number that
