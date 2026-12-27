@@ -1215,6 +1215,11 @@ function applyEvent(ev) {
     }
   }
 
+  else if (ev.t === 'handoff_cut') {
+    logLine('res err', ev.ms, ev.from,
+      `✂ only ${(num(ev.passed)/1024).toFixed(0)} of ${(num(ev.total)/1024).toFixed(0)} KB reached ${ev.to}`);
+  }
+
   /* --- what happens INSIDE the agent --- */
 
   else if (ev.t === 'agent_thinking') {
@@ -1583,7 +1588,8 @@ $('#run-flow').onclick = async () => {
           const meta = o.model
             ? `<div class="node-cost">${esc(o.model)}${num(o.visits) > 1 ? ` · ran ${num(o.visits)} times` : ''} · ${num(o.input_tokens)} in · ${num(o.output_tokens)} out · ${usd(o.cost_micro_usd)}</div>`
             : '';
-          return `<div class="row"><label>${esc(o.node)}</label>${meta}<pre>${esc(o.output || '(no output)')}</pre></div>`;
+          return `<div class="row"><label>${esc(o.node)}</label>${meta}<pre>${esc(o.output || '(no output)')}</pre>${o.output_cut
+              ? `<div class="hint" style="color:var(--danger)">Cut here: the whole text has ${num(o.output_bytes)} bytes.</div>` : ''}</div>`;
         }).join('')
       : '<div class="hint">No output.</div>');
     $('#flow-result').style.display = '';

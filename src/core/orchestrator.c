@@ -1,4 +1,5 @@
 #include "orchestrator.h"
+#include "handoff.h"
 #include "tools.h"
 #include "history.h"
 #include "agent_run.h"
@@ -41,15 +42,11 @@ static long long now_ms(void) {
     return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
-static int read_agent_output(const agent_t *a, char *out, int out_size) {
+/* What the agent wrote, at most `max` bytes. Allocated; NULL if it wrote nothing. */
+static char *read_agent_output(const agent_t *a, size_t max, size_t *total) {
     char path[MAX_PATH_LEN + 16];
     snprintf(path, sizeof(path), "%s/_output.txt", a->dir);
-    FILE *f = fopen(path, "r");
-    if (!f) { out[0] = 0; return 0; }
-    size_t n = fread(out, 1, out_size - 1, f);
-    out[n] = 0;
-    fclose(f);
-    return 1;
+    return handoff_read(path, max, total);
 }
 
 /* Deletes the old output before running, so we do not read a stale result if the
@@ -126,11 +123,15 @@ static int must_wait(const arrivals_t *arr, const flow_graph_t *g, const char *n
 /* A node's input = the outputs of the predecessors that finished since it last
    ran. The others are left out: their _output.txt is either one this node was
    already given, or left over from an earlier run of the graph. When there are
-   several we label them, so the merger knows who said what. */
-static void build_input(workspace_t *ws, const flow_graph_t *g, arrivals_t *arr,
-                        const char *node, char *out, size_t out_size) {
-    out[0] = 0;
-    size_t off = 0;
+   several we label them, so the merger knows who said what.
+
+   Each of them has HANDOFF_MAX to itself. When even that is not enough, the
+   reader is told where the text stops: an agent that does not know it has half
+   a text reviews the half. Returns an allocated string, or NULL if there is
+   nothing to pass on. */
+static char *build_input(workspace_t *ws, const flow_graph_t *g, arrivals_t *arr,
+                         const char *node) {
+    text_t msg = {0};
 
     char preds[FLOW_MAX_NODES][MAX_STR];
     int npred = 0;
@@ -155,32 +156,41 @@ static void build_input(workspace_t *ws, const flow_graph_t *g, arrivals_t *arr,
         if (p >= 0 && arr->outside[p]) outside = 1;
     }
     if (outside) {
-        int n = snprintf(out, out_size, "%s\n\n", ORCH_OUTSIDE_LABEL);
-        if (n > 0 && (size_t)n < out_size) off = (size_t)n;
+        text_add(&msg, "%s\n\n", ORCH_OUTSIDE_LABEL);
         int self = node_index(g, node);
         if (self >= 0) arr->outside[self] = 1;
     }
-    size_t label = off;
+    size_t label = msg.len;
 
     for (int i = 0; i < npred; i++) {
         agent_t *pa = workspace_find_agent(ws, preds[i]);
         if (!pa) continue;
 
-        char pout[8192];
-        if (!read_agent_output(pa, pout, sizeof(pout)) || pout[0] == 0) continue;
+        size_t total = 0;
+        char *text = read_agent_output(pa, HANDOFF_MAX, &total);
+        if (!text || !text[0]) { free(text); continue; }
 
-        int n;
-        if (npred > 1)
-            n = snprintf(out + off, out_size - off,
-                         "--- Result from '%s' ---\n%s\n\n", preds[i], pout);
-        else
-            n = snprintf(out + off, out_size - off, "%s", pout);
+        size_t passed = strlen(text);
+        int fits = 1;
+        if (npred > 1) fits = text_add(&msg, "--- Result from '%s' ---\n", preds[i]);
+        fits = fits && text_add(&msg, "%s", text);
+        free(text);
 
-        if (n < 0) break;
-        off += (size_t)n;
-        if (off >= out_size - 1) break;
+        if (total > passed) {
+            LOG_W("orch: the output of '%s' was cut for '%s': %zu of %zu bytes passed on",
+                  preds[i], node, passed, total);
+            event_handoff_cut(preds[i], node, (long)passed, (long)total);
+            text_add(&msg, "\n[The text of '%s' is cut here. These are the first %zu of its "
+                     "%zu bytes.]", preds[i], passed, total);
+        }
+        if (npred > 1) text_add(&msg, "\n\n");
+        if (!fits) LOG_E("orch: out of memory passing the output of '%s' to '%s'", preds[i], node);
     }
-    if (off == label) out[0] = 0;   /* nobody wrote anything: no message at all */
+    if (msg.len == label) {   /* nobody wrote anything: no message at all */
+        free(msg.data);
+        return NULL;
+    }
+    return msg.data;
 }
 
 const char *orch_node_task(char *out, size_t out_size, const char *initial_task,
@@ -386,18 +396,24 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             int has_input = 0;
             clear_agent_input(a);
             if (step > 0) {
-                char input[16384];
-                build_input(ws, g, &arr, frontier[i], input, sizeof(input));
-                if (input[0]) has_input = write_agent_input(a, input);
+                char *input = build_input(ws, g, &arr, frontier[i]);
+                if (input) has_input = write_agent_input(a, input);
+                free(input);
             }
             clear_agent_output(a);
 
             int self = node_index(g, frontier[i]);
             if (self >= 0) memset(arr.finished[self], 0, sizeof(arr.finished[self]));
 
-            char task_text[16384];
+            size_t task_size = (initial_task ? strlen(initial_task) : 0) + 256;
+            char *task_text = malloc(task_size);
+            if (!task_text) {
+                LOG_E("orch: out of memory");
+                for (int k = 0; k < running_count; k++) agent_stop(running[k]);
+                return -1;
+            }
             const char *base_task = orch_node_task(
-                task_text, sizeof(task_text), initial_task, step == 0,
+                task_text, task_size, initial_task, step == 0,
                 in_list(visited, visited_count, a->id), has_input);
             if (!in_list(visited, visited_count, a->id) && visited_count < FLOW_MAX_NODES)
                 snprintf(visited[visited_count++], MAX_STR, "%s", a->id);
@@ -407,7 +423,9 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 a->type == AGENT_TYPE_AI ? provider_to_string(a->cfg.ai.provider) : "worker",
                 a->type == AGENT_TYPE_AI ? a->cfg.ai.model : "");
 
-            if (agent_start(a, base_task) != 0) {
+            int started = agent_start(a, base_task);   /* forks: it has its own copy */
+            free(task_text);
+            if (started != 0) {
                 LOG_E("orch: starting node '%s' failed", a->id);
                 for (int k = 0; k < running_count; k++) agent_stop(running[k]);
                 return -1;
@@ -465,8 +483,13 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
 
         for (int i = 0; i < completed_count; i++) {
             agent_t *a = workspace_find_agent(ws, completed[i]);
-            char output[8192];
-            if (!read_agent_output(a, output, sizeof(output))) output[0] = 0;
+            /* All of it: the marker is usually on the last line. */
+            size_t output_total = 0;
+            char *whole = read_agent_output(a, HANDOFF_SCAN_MAX, &output_total);
+            const char *output = whole ? whole : "";
+            if (output_total > HANDOFF_SCAN_MAX)
+                LOG_W("orch: '%s' wrote %zu bytes, a marker is only looked for in the first %d",
+                      completed[i], output_total, HANDOFF_SCAN_MAX);
 
             char targets[MAX_FRONTIER][MAX_STR];
             int nt = flow_next_all(g, completed[i], output, targets, MAX_FRONTIER);
@@ -519,7 +542,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                         break;
                     }
                 }
-                event_edge_flow(completed[i], targets[j], (long)strlen(output), cond);
+                event_edge_flow(completed[i], targets[j], (long)output_total, cond);
 
                 if (strcmp(targets[j], FLOW_END) == 0) {
                     LOG_I("orch: '%s' reached END", completed[i]);
@@ -529,6 +552,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                 if (!in_list(candidates, cand_count, targets[j]) && cand_count < MAX_FRONTIER)
                     snprintf(candidates[cand_count++], MAX_STR, "%s", targets[j]);
             }
+            free(whole);
         }
 
         /* --- FAN-IN: a candidate waits while something else that is due to run

@@ -1,4 +1,5 @@
 #include "jobs.h"
+#include "handoff.h"
 #include "workspace.h"
 #include "ai_loop.h"
 #include "flow.h"
@@ -10,6 +11,7 @@
 #include "provider.h"
 #include "shutdown.h"
 #include "log.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -190,15 +192,12 @@ int job_get(const char *id, job_t *out) {
     char path[MAX_PATH_LEN + 64];
     job_path(id, path, sizeof(path));
 
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-
-    char buf[JOB_RESULT_MAX + 2048];
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    buf[n] = 0;
-    fclose(f);
-
+    /* Whole, whatever its size: the result is JSON inside JSON, so the file is
+       larger than the result it holds by every quote that had to be escaped. */
+    char *buf = handoff_read(path, SIZE_MAX / 2, NULL);
+    if (!buf) return 0;
     cJSON *o = cJSON_Parse(buf);
+    free(buf);
     if (!o) return 0;
 
     memset(out, 0, sizeof(*out));
@@ -355,7 +354,8 @@ int job_start_chat(const char *ws_name, const char *agent_id,
     if (jobs_events_path(job.id, evpath, sizeof(evpath)))
         setenv("PIXELGO_EVENTS_FILE", evpath, 1);
 
-    static char reply[TOOL_RESULT_MAX];
+    /* Half, so that a reply full of quotes still fits once they are escaped. */
+    static char reply[JOB_RESULT_MAX / 2];
     int rc = ai_loop_run_capture(agent, message, 1, reply, sizeof(reply));
 
     if (rc == 0)
@@ -420,17 +420,13 @@ int job_start_flow(const char *ws_name, const char *flow_file,
         cJSON_AddStringToObject(no, "node", g.nodes[i]);
 
         char path[MAX_PATH_LEN + 16];
+        size_t bytes = 0;
         snprintf(path, sizeof(path), "%s/_output.txt", a->dir);
-        FILE *f = fopen(path, "r");
-        if (f) {
-            char buf[4096];
-            size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-            buf[n] = 0;
-            fclose(f);
-            cJSON_AddStringToObject(no, "output", buf);
-        } else {
-            cJSON_AddStringToObject(no, "output", "");
-        }
+        char *text = handoff_read(path, JOB_RESULT_MAX, &bytes);
+        cJSON_AddStringToObject(no, "output", text ? text : "");
+        cJSON_AddNumberToObject(no, "output_bytes", (double)bytes);
+        cJSON_AddBoolToObject(no, "output_cut", text && bytes > strlen(text));
+        free(text);
 
         /* what the node cost: every visit made to it in this run */
         usage_t u = {0};
@@ -482,9 +478,25 @@ int job_start_flow(const char *ws_name, const char *flow_file,
     cJSON_AddNumberToObject(wrapper, "total_cost_micro_usd", (double)total_cost);
     cJSON_AddNumberToObject(wrapper, "total_cost_no_cache_micro_usd", (double)total_no_cache);
 
+    /*
+     * All of it if it fits. If not, the longest texts are shortened first, each
+     * one marked, until it does: one agent that wrote a book must not cost the
+     * others their answer, and losing the whole result - totals included - to
+     * a text that is too long would be worse than any cut.
+     */
     static char result[JOB_RESULT_MAX];
-    if (!json_serialize(wrapper, result, sizeof(result)))
-        snprintf(result, sizeof(result), "{}");
+    int fits = json_serialize(wrapper, result, sizeof(result));
+    for (size_t limit = JOB_RESULT_MAX / 2; !fits && limit >= 64; limit /= 2) {
+        cJSON *no = NULL;
+        cJSON_ArrayForEach(no, outputs) {
+            cJSON *out = cJSON_GetObjectItemCaseSensitive(no, "output");
+            if (!cJSON_IsString(out) || strlen(out->valuestring) <= limit) continue;
+            handoff_cut(out->valuestring, limit);
+            cJSON_ReplaceItemInObjectCaseSensitive(no, "output_cut", cJSON_CreateTrue());
+        }
+        fits = json_serialize(wrapper, result, sizeof(result));
+    }
+    if (!fits) snprintf(result, sizeof(result), "{}");
     cJSON_Delete(wrapper);
 
     job_finish_child(&job, rc == 0, result,

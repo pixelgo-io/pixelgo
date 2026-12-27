@@ -293,6 +293,11 @@ Communication is **synchronous, per edge** (handoff), through files in the sandb
    what was asked for. On a repeated visit it receives only the new message:
    the task is already in the conversation it keeps for the run.
 
+Texts are passed on whole, up to 32 KB from each agent. With several agents before
+a node, each has that much. A longer text is cut, and that is never silent: the
+agent that receives it reads where it stops and how much there was, and the live
+log and the server log say so. A marker is looked for in the whole text.
+
 A message is for one visit. `_input.txt` is deleted before each node starts and
 when the graph ends, so one run never reads what another left behind.
 
