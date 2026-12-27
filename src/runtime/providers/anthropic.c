@@ -63,7 +63,7 @@ int anthropic_call(const agent_t *agent, const char *api_key,
     /* --- we build the request body --- */
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "model", agent->cfg.ai.model);
-    cJSON_AddNumberToObject(root, "max_tokens", 4096);
+    cJSON_AddNumberToObject(root, "max_tokens", provider_max_output_tokens(NULL));
 
     if (agent->cfg.ai.system_prompt[0]) {
         if (use_cache) {
@@ -112,12 +112,12 @@ int anthropic_call(const agent_t *agent, const char *api_key,
     headers = curl_slist_append(headers, "anthropic-version: 2023-06-01");
     headers = curl_slist_append(headers, "content-type: application/json");
 
-    static char respbuf[PROVIDER_RESPONSE_MAX];
+    static char respbuf[PROVIDER_ANSWER_MAX];
     http_request_t req = {
         .url = "https://api.anthropic.com/v1/messages",
         .headers = headers,
         .body = body,
-        .timeout_sec = 120
+        .timeout_sec = provider_timeout_sec()
     };
     http_response_t hr = { .data = respbuf };
 
@@ -161,10 +161,15 @@ int anthropic_call(const agent_t *agent, const char *api_key,
     }
 
     out->content = cJSON_Duplicate(content, 1);
-    /* stop_reason Anthropic: tool_use / end_turn / max_tokens / stop_sequence */
+    /* stop_reason Anthropic: tool_use / end_turn / stop_sequence, or one of those
+       that mean it did not finish */
     const char *sr = cJSON_IsString(stop) ? stop->valuestring : "end_turn";
     if (strcmp(sr, "tool_use") == 0)
         snprintf(out->stop_reason, sizeof(out->stop_reason), "tool_use");
+    else if (strcmp(sr, "max_tokens") == 0)
+        provider_mark_cut(out, provider_max_output_tokens(NULL));
+    else if (strcmp(sr, "model_context_window_exceeded") == 0)
+        provider_mark_cut(out, 0);
     else
         snprintf(out->stop_reason, sizeof(out->stop_reason), "end_turn");
 

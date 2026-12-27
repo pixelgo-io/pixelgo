@@ -417,8 +417,11 @@ static void route_job_get(const http_req_t *req, http_res_t *res) {
         job.status == JOB_RUNNING ? "running" :
         job.status == JOB_DONE    ? "done" : "failed");
 
-    if (job.status == JOB_DONE) {
-        if (strcmp(job.kind, "flow") == 0) {
+    /* A graph that failed has a result too: what its agents wrote until then, and
+       what that cost. */
+    int is_flow = strcmp(job.kind, "flow") == 0;
+    if (job.status == JOB_DONE || (is_flow && job.status == JOB_FAILED && job.result[0])) {
+        if (is_flow) {
             /* for flow, result is an object {nodes[], total_*} -> we unwrap it */
             cJSON *r = cJSON_Parse(job.result);
             if (r) {

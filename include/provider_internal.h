@@ -27,7 +27,7 @@ typedef struct {
     char curl_error[256];
 } http_response_t;
 
-/* Performs a JSON POST. data must be pre-allocated (PROVIDER_RESPONSE_MAX).
+/* Performs a JSON POST. data must be pre-allocated (PROVIDER_ANSWER_MAX).
    Returns 0 if the transport succeeded (check http_code separately), -1 otherwise. */
 int http_post_json(const http_request_t *req, http_response_t *resp);
 
@@ -50,6 +50,13 @@ int openai_call(const agent_t *agent, const char *api_key,
 int gemini_call(const agent_t *agent, const char *api_key,
                 const cJSON *messages, const cJSON *tools,
                 provider_response_t *out);
+
+/* How long to wait for an answer: the more it may write, the longer it takes. */
+long provider_timeout_sec(void);
+
+/* Marks an answer as cut, with a message that says by which limit. `ours` is the
+   number of tokens we asked for, or 0 when the limit was the model's own. */
+void provider_mark_cut(provider_response_t *out, int ours);
 
 /* Common helper: retry with exponential backoff around an adapter call.
    The adapters do NOT implement retry themselves; they get it from the dispatcher. */

@@ -28,6 +28,16 @@
  */
 char *handoff_read(const char *path, size_t max, size_t *total);
 
+/*
+ * Why an agent has no answer, in <agent_dir>/_error.txt: it runs in a process of
+ * its own, and an exit code cannot say it. Reading gives "" when there is none.
+ */
+void handoff_write_error(const char *agent_dir, const char *why);
+void handoff_read_error(const char *agent_dir, char *out, size_t out_size);
+
+/* Deletes what an earlier run left: the answer and the error. */
+void handoff_clear(const char *agent_dir);
+
 /* Shortens a string to at most `max` bytes, never inside a character. */
 void handoff_cut(char *text, size_t max);
 

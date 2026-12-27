@@ -59,6 +59,41 @@ int provider_should_retry(long http_code, int curl_ok) {
     return 0;
 }
 
+int provider_max_output_tokens(int *chosen) {
+    if (chosen) *chosen = 0;
+    const char *env = getenv("PIXELGO_MAX_OUTPUT_TOKENS");
+    if (!env || !env[0]) return PROVIDER_OUTPUT_TOKENS;
+
+    char *end = NULL;
+    long v = strtol(env, &end, 10);
+    if (end == env || *end || v < 1) {
+        LOG_W("PIXELGO_MAX_OUTPUT_TOKENS='%s' is not a positive number, using %d",
+              env, PROVIDER_OUTPUT_TOKENS);
+        return PROVIDER_OUTPUT_TOKENS;
+    }
+    if (v > PROVIDER_OUTPUT_TOKENS_MAX) v = PROVIDER_OUTPUT_TOKENS_MAX;
+    if (chosen) *chosen = 1;
+    return (int)v;
+}
+
+long provider_timeout_sec(void) {
+    /* Ten minutes, and in proportion above the default. An answer that is still
+       being written when we hang up is paid for and lost, then asked for again. */
+    long tokens = provider_max_output_tokens(NULL);
+    return tokens <= PROVIDER_OUTPUT_TOKENS ? 600 : 600 * tokens / PROVIDER_OUTPUT_TOKENS;
+}
+
+void provider_mark_cut(provider_response_t *out, int ours) {
+    snprintf(out->stop_reason, sizeof(out->stop_reason), "cut");
+    if (ours > 0)
+        snprintf(out->error, sizeof(out->error),
+                 "the answer was cut at the limit of %d output tokens, thinking included "
+                 "(raise PIXELGO_MAX_OUTPUT_TOKENS)", ours);
+    else
+        snprintf(out->error, sizeof(out->error),
+                 "the answer was cut: the model reached its own length limit");
+}
+
 cache_mode_t provider_resolve_cache_mode(cache_mode_t stored) {
     if (stored != CACHE_MODE_UNSET) return stored;   /* explicit --cache always wins */
 

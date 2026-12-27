@@ -32,11 +32,30 @@
  *   tools: an array of { name, description, input_schema (JSON Schema) }
  *
  *   neutral response (provider_response_t): normalized by each adapter to:
- *       stop_reason: "tool_use" | "end_turn" | "error"
+ *       stop_reason: "tool_use" | "end_turn" | "cut" | "error"
  *       content[]  : the same format as above (text + tool_use blocks)
  */
 
+/* The largest request we send. */
 #define PROVIDER_RESPONSE_MAX 262144
+
+/* The largest response we read: room for PROVIDER_OUTPUT_TOKENS_MAX tokens. */
+#define PROVIDER_ANSWER_MAX (1024 * 1024)
+
+/*
+ * How many tokens one answer may have, thinking included.
+ *
+ * It is a ceiling, not a reservation: only what the model writes is paid for.
+ * What it protects from is a model that does not stop. The default leaves room
+ * for a long article and is about what fits in ten minutes, the longest an
+ * answer that is not streamed should take.
+ */
+#define PROVIDER_OUTPUT_TOKENS     20000
+#define PROVIDER_OUTPUT_TOKENS_MAX 64000
+
+/* The limit in effect: PIXELGO_MAX_OUTPUT_TOKENS or the default. `chosen` (may be
+   NULL) receives 1 when it comes from the environment. */
+int provider_max_output_tokens(int *chosen);
 
 /* Translates the textual provider name ("anthropic"/"openai"/"gemini") into the enum. */
 llm_provider_id_t provider_from_string(const char *s);
@@ -69,11 +88,17 @@ int provider_error_is_too_long(const char *error);
    content is a cJSON array owned by the caller (must be cJSON_Delete()d). */
 typedef struct {
     int ok;                       /* 1 = success, 0 = error                    */
-    char stop_reason[32];         /* "tool_use" | "end_turn" | "error"         */
+    char stop_reason[32];         /* "tool_use" | "end_turn" | "cut" | "error" */
     cJSON *content;               /* array of neutral blocks (text/tool_use)   */
-    char error[512];              /* error message if ok==0                    */
+    char error[512];              /* the message if ok==0, or why it was cut   */
     usage_t usage;                /* tokens consumed + cost (normalized)       */
 } provider_response_t;
+
+/*
+ * "cut" means the model was stopped before it finished: ok is 1 and the usage is
+ * there, because the tokens were spent, but the content is half of something. It
+ * is not an answer, and a tool call in it may have half of its input.
+ */
 
 /*
  * Performs a call to the agent's provider.

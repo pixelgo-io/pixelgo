@@ -119,7 +119,7 @@ void event_node_done(const char *node, long input_tokens, long output_tokens,
 }
 
 void event_node_failed(const char *node, const char *error) {
-    char n[128], e[256];
+    char n[128], e[600];
     json_escape(node, n, sizeof(n));
     json_escape(error ? error : "", e, sizeof(e));
     emit("{\"t\":\"node_failed\",\"ms\":%lld,\"node\":\"%s\",\"error\":\"%s\"}",
