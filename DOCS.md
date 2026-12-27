@@ -509,12 +509,13 @@ pixelgo workspace list                       # lists all workspaces
 pixelgo agent add worker <ws> <id> <command> [arg1 arg2 ...]
 pixelgo agent add ai     <ws> <id> <provider> <model> <system_prompt> <tool1,tool2,...> [cmd1,cmd2,...]
 #   last argument = the commands allowed for run_command (e.g. "gcc,make")
+#   --budget <amount> = what one run of this agent may cost, see "Budgets"
 pixelgo agent list       <ws>
 pixelgo agent run        <ws> <id> [task]     # a single question (no memory)
 pixelgo agent chat       <ws> <id> [--reset] # interactive conversation (with memory)
 
 # Graphs
-pixelgo flow run     <ws> <file.flow> [initial_task]
+pixelgo flow run     <ws> <file.flow> [initial_task] [--budget <amount>]
 pixelgo flow diagram <file.flow>          # generates a Mermaid diagram
 
 # Web interface
@@ -921,6 +922,42 @@ those of OpenAI and Google do when the variable is not set.
 
 pixelgo waits ten minutes for an answer, and longer in proportion if the limit
 is raised above the default.
+
+### Budgets
+
+Two limits on what may be spent. Neither replaces the other:
+
+| | One agent | The whole run |
+|---|---|---|
+| covers | one run of that agent | a graph: all agents, every visit |
+| in the web page | "Budget per run" of the agent | "Budget for the whole run" |
+| on the command line | `agent add ai ... --budget 0.05` | `flow run ... --budget 0.10` |
+| for all | `PIXELGO_BUDGET=0.05` | `PIXELGO_RUN_BUDGET=0.10` |
+
+A loop that does not settle starts the same agent again and again, each time with
+the agent's full budget. The budget of the run is what stops it.
+
+An amount is in dollars (`0.05`, `$5`), in cents (`5c`) or in micro-dollars
+(`50000u`). `off` or `0` means no limit even if the variable is set. What is
+given for the agent or the run wins over the variable. An amount that cannot be
+read is an error and nothing runs.
+
+The money is counted after each answer and looked at before the next request. A
+run can therefore go over by the request that crossed the limit, or by one for
+each agent that was running at that moment. An answer that is finished is kept,
+even if it was the one that crossed it.
+
+A budget **stops** an agent; that is not a failure. The graph ends there, and
+what the agent had so far is not passed on, because half a review reads like a
+whole one. The log, the page and the cost report say which budget it was, its
+amount and what was spent. The agent is not started again.
+
+Every model needs a known price while a budget is in effect. Without one its
+cost would count as zero, so the run is refused before anything is spent; add the
+model to `pricing.conf`. The budget is as exact as the prices are.
+
+This covers one run. It is not a limit per day, and does not replace the one you
+can set at the provider.
 
 ## Data request approval gateway
 

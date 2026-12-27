@@ -1,3 +1,4 @@
+#include "budget.h"
 #include "handoff.h"
 #include "send.h"
 #include "ai_loop.h"
@@ -455,6 +456,18 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
             break;   /* out through the normal tail: the history is still saved */
         }
 
+        /* Before the request, not after it: what was asked for is paid for. */
+        int over = budget_check(agent, total_usage.cost_micro_usd, reason, sizeof(reason));
+        if (over) {
+            if (over > 0) {
+                LOG_W("ai_loop: agent=%s %s", agent->id, reason);
+                rc = RUN_STOPPED_BY_BUDGET;
+            } else {
+                LOG_E("ai_loop: agent=%s did not start: %s", agent->id, reason);
+            }
+            break;
+        }
+
         LOG_I("ai_loop: agent=%s iteration=%d/%d -> call %s (%s)",
               agent->id, iter + 1, max_iterations,
               provider_to_string(agent->cfg.ai.provider), agent->cfg.ai.model);
@@ -679,6 +692,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
 
         /* Add up the tokens for this turn. */
         usage_add(&total_usage, &presp.usage);
+        budget_run_add(presp.usage.cost_micro_usd);
 
         /* Now we know both halves: what we sent, and what it counted. */
         history_calibrate(request_bytes, presp.usage.input_tokens);
@@ -810,7 +824,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
                  "stopped before an answer: %s limit of %d iteration%s was reached",
                  limit_from_agent ? "this agent's own" : "the common",
                  max_iterations, max_iterations == 1 ? "" : "s");
-    } else if (rc != 0 && !shutdown_stop) {
+    } else if (rc != 0 && rc != RUN_STOPPED_BY_BUDGET && !shutdown_stop) {
         LOG_E("ai_loop: agent=%s stopped without a final response - "
               "the reason is above", agent->id);
     }

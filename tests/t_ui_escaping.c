@@ -96,7 +96,7 @@ int main(void) {
     ok("cost summary: the total cost goes through num()",
        has(ui, "num(j.total_cost_micro_usd)"));
     ok("usd() coerces its argument rather than trusting it",
-       has(ui, "const usd = v => { const m = num(v);"));
+       has(ui, "function usd(v) {\n  const m = num(v);"));
 
     section("none of the old raw forms survive anywhere in the page");
     ok("no data-id=\"${a.id}\"",        !has(ui, "data-id=\"${a.id}\""));

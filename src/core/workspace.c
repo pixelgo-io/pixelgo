@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "budget.h"
 #include "provider.h"
 #include "data_request_audit.h"
 #include <stdio.h>
@@ -182,6 +183,13 @@ int workspace_save(workspace_t *ws) {
                whatever the default was on the day it was saved. */
             if (a->cfg.ai.max_iterations > 0)
                 fprintf(f, "max_iterations=%d\n", a->cfg.ai.max_iterations);
+
+            if (a->cfg.ai.budget_micro_usd > 0)
+                fprintf(f, "budget=%ldu\n", a->cfg.ai.budget_micro_usd);
+            else if (a->cfg.ai.budget_micro_usd == BUDGET_OFF)
+                fprintf(f, "budget=off\n");
+            else if (a->cfg.ai.budget_micro_usd == BUDGET_BAD)
+                fprintf(f, "budget=unreadable\n");   /* stays refused, see below */
 
             if (a->cfg.ai.approve_data_threshold_bytes == 0) {
                 fprintf(f, "data_approve_threshold=off\n");
@@ -400,6 +408,15 @@ int workspace_load(workspace_t *ws, const char *root_dir) {
                     fprintf(stderr, "Warning: agent '%s' has max_iterations='%s', "
                             "which is not a positive number - inheriting the "
                             "global limit instead\n", current->id, val);
+            }
+            else if (strcmp(key, "budget") == 0) {
+                /* Unlike the settings around it, a budget that cannot be read is
+                   not ignored: that would leave no limit where somebody set one. */
+                if (!budget_parse(val, &current->cfg.ai.budget_micro_usd)) {
+                    fprintf(stderr, "Warning: agent '%s' has budget='%s', which is not "
+                            "an amount - it will not run\n", current->id, val);
+                    current->cfg.ai.budget_micro_usd = BUDGET_BAD;
+                }
             }
             else if (strcmp(key, "data_approve_threshold") == 0) {
                 /* "500KB", "2MB", raw bytes, or "off" - same parser used by

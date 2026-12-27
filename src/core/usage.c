@@ -206,6 +206,14 @@ static const price_t *find_price(llm_provider_id_t provider, const char *model) 
     return best;
 }
 
+int usage_price_known(llm_provider_id_t provider, const char *model) {
+    return model && find_price(provider, model) != NULL;
+}
+
+void usage_load_prices(void) {
+    load_pricing_overrides();
+}
+
 long usage_cost_micro(llm_provider_id_t provider, const char *model,
                       long input_tokens, long output_tokens) {
     if (!model || !model[0]) return 0;

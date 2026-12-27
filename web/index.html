@@ -15,6 +15,7 @@
     --accent: #6ea8fe;
     --accent2: #3ddc97;
     --danger: #ff6b6b;
+    --stopped: #f0b45a;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
@@ -188,6 +189,7 @@
 
   .gnode.done rect   { stroke: var(--accent2); fill: #16241d; }
   .gnode.failed rect { stroke: var(--danger);  fill: #2a1a1a; }
+  .gnode.stopped rect { stroke: var(--stopped); fill: #2a2418; }
 
   /* color per provider - see at a glance which model works where */
   .gnode.p-anthropic rect { stroke: #c084fc; }
@@ -221,6 +223,7 @@
   .lg.res  .who   { color: var(--muted); }
   .lg.res  .what  { color: var(--muted); }
   .lg.res.err .what { color: var(--danger); }
+  .lg.res.stop .what { color: var(--stopped); }
   .lg.says .who   { color: var(--accent2); }
   .lg.says .what  { color: var(--text); }
   .lg.node .who   { color: var(--accent); }
@@ -416,6 +419,12 @@
               every agent has (PIXELGO_MAX_ITERATIONS, or 40).</div>
           </div>
           <div class="row">
+            <label>Budget per run ($)</label>
+            <input id="ag-budget" placeholder="0.05">
+            <div class="hint">Once a run of this agent has cost this much, it stops before the next
+              call to the model. In dollars, or 5c. Empty = PIXELGO_BUDGET, or no limit.</div>
+          </div>
+          <div class="row">
             <label>Ask me before these run</label>
             <div class="checks" id="ag-approve">
               <label><input type="checkbox" value="write_file"> write_file</label>
@@ -472,6 +481,12 @@
         <div class="row">
           <label>Initial task</label>
           <textarea id="fl-task" rows="2" placeholder="Write a CSV parser..."></textarea>
+        </div>
+        <div class="row">
+          <label>Budget for the whole run ($)</label>
+          <input id="fl-budget" placeholder="0.10">
+          <div class="hint">All agents together, every visit counted. The run stops before the
+            next call to a model. In dollars, or 10c. Empty = PIXELGO_RUN_BUDGET, or no limit.</div>
         </div>
         <button id="run-flow" disabled>Run</button>
         <div class="hint">The run is synchronous — it may take a while, depending on the agents.</div>
@@ -771,6 +786,13 @@ async function loadHistory() {
 
 /* Waits for a job to finish, by polling. The server returns a job_id
    immediately; the agent runs in a separate process. */
+/* Micro-dollars as text. num() on the way in, so a field that arrives as a string
+   becomes a number here rather than reaching the page as text. */
+function usd(v) {
+  const m = num(v);
+  return '$' + (m / 1e6).toFixed(m > 0 && m < 100 ? 6 : m > 0 && m < 1e6 ? 4 : 2);
+}
+
 async function waitJob(jobId, onTick) {
   for (let i = 0; i < 600; i++) {          // max ~10 min
     await new Promise(r => setTimeout(r, i < 10 ? 400 : 1000));
@@ -890,6 +912,8 @@ $('#create-agent').onclick = async () => {
     if (iter.validity.badInput || (iter.value !== '' && !iter.checkValidity()))
       return toast('Most iterations must be a whole number from 1 to 500', 'err');
     if (iter.value !== '') body.max_iterations = Number(iter.value);
+    const budget = $('#ag-budget').value.trim();
+    if (budget) body.budget = budget;
     /* Only with fetch checked: a list left in the hidden field is not sent. */
     const hosts = body.tools.includes('fetch') ? $('#ag-hosts').value.trim() : '';
     if (hosts) body.fetch_hosts = hosts.split(',').map(s => s.trim()).filter(Boolean);
@@ -914,6 +938,7 @@ $('#create-agent').onclick = async () => {
     });
     toast('Agent created', 'ok');
     $('#ag-id').value = ''; $('#ag-prompt').value = ''; $('#ag-maxiter').value = '';
+    $('#ag-budget').value = '';
     await loadWorkspaces();
     await loadAgentList();
   } catch (e) { toast(e.message, 'err'); }
@@ -935,6 +960,7 @@ async function loadAgentList() {
           + (alen(a.fetch_hosts) ? ' · sites: ' + esc(a.fetch_hosts.join(', ')) : '')
           + (alen(a.send_hosts) ? ' · sends to: ' + esc(a.send_hosts.join(', ')) : '')
           + (num(a.max_iterations) > 0 ? ' · iterations: ' + num(a.max_iterations) : '')
+          + (num(a.budget_micro_usd) > 0 ? ' · budget: ' + usd(a.budget_micro_usd) : '')
         : esc(a.command)}</div>
     </div>`).join('');
 }
@@ -1135,7 +1161,6 @@ function short(s, n) {
 
 /* Applies an event to the graph. */
 function applyEvent(ev) {
-  const usd = m => '$' + (m / 1e6).toFixed(m > 0 && m < 1e6 ? 4 : 2);
 
   if (ev.t === 'approval_needed') {
     logLine('tool', ev.ms, ev.node, `⏸ waiting for your approval: ${ev.tool}`);
@@ -1204,6 +1229,12 @@ function applyEvent(ev) {
     logLine('res err', ev.ms, ev.node, `✗ failed: ${short(ev.error, 300)}`);
   }
 
+  else if (ev.t === 'node_stopped') {
+    const g = document.getElementById('node-' + cssId(ev.node));
+    if (g) { g.classList.remove('running'); g.classList.add('stopped'); }
+    logLine('res stop', ev.ms, ev.node, `◼ ${short(ev.why, 300)}`);
+  }
+
   else if (ev.t === 'edge_flow') {
     sendPixel(ev.from, ev.to, ev.bytes);
 
@@ -1266,6 +1297,11 @@ function applyEvent(ev) {
 
   else if (ev.t === 'graph_failed') {
     logLine('res err', ev.ms, '■ failure', short(ev.error, 200));
+  }
+
+  else if (ev.t === 'graph_stopped') {
+    $('#graph-hint').textContent = 'Stopped: ' + ev.why;
+    logLine('res stop', ev.ms, '■ stopped', short(ev.why, 200));
   }
 }
 
@@ -1443,7 +1479,7 @@ async function streamEvents(jobId) {
     if (advanced) from = r.next;
 
     const last = batch[batch.length - 1];
-    if (last && (last.t === 'graph_done' || last.t === 'graph_failed')) break;
+    if (last && (last.t === 'graph_done' || last.t === 'graph_failed' || last.t === 'graph_stopped')) break;
 
     /* The server returns events in bounded batches, so a full batch means
        there is more waiting. Fetch it immediately instead of sleeping - a
@@ -1528,9 +1564,6 @@ async function selectFlow(f) {
 /* What the agents of a run wrote and cost. A run that failed has this too. */
 function flowResultHtml(j) {
   const outs = j.outputs || [];
-  // num() on the way in, so a field that arrives as a string becomes a
-  // number here rather than reaching the page as text.
-  const usd = v => { const m = num(v); return '$' + (m / 1e6).toFixed((m > 0 && m < 1e6) ? 4 : 2); };
 
   // Cost summary - this is the demonstration: what it REALLY cost vs everything on the expensive model
   let summary = '';
@@ -1564,7 +1597,7 @@ function flowResultHtml(j) {
           ? `<div class="node-cost">${esc(o.model)}${num(o.visits) > 1 ? ` · ran ${num(o.visits)} times` : ''} · ${num(o.input_tokens)} in · ${num(o.output_tokens)} out · ${usd(o.cost_micro_usd)}</div>`
           : '';
         return `<div class="row"><label>${esc(o.node)}</label>${meta}${o.error
-            ? `<div class="hint" style="color:var(--danger)">${esc(o.error)}</div>`
+            ? `<div class="hint" style="color:var(${o.stopped ? '--stopped' : '--danger'})">${esc(o.error)}</div>`
             : `<pre>${esc(o.output || '(no output)')}</pre>`}${o.output_cut
             ? `<div class="hint" style="color:var(--danger)">Cut here: the whole text has ${num(o.output_bytes)} bytes.</div>` : ''}</div>`;
       }).join('')
@@ -1583,7 +1616,8 @@ $('#run-flow').onclick = async () => {
   try {
     const start = await api('/api/flow/run', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ws, flow: state.flow, task: $('#fl-task').value.trim()})
+      body: JSON.stringify({ws, flow: state.flow, task: $('#fl-task').value.trim(),
+                            budget: $('#fl-budget').value.trim() || undefined})
     });
     if (!start.job_id) throw new Error(start.error || 'no job_id received');
 
@@ -1603,7 +1637,8 @@ $('#run-flow').onclick = async () => {
     toast('Graph finished', 'ok');
   } catch (e) {
     toast(e.message, 'err');
-    $('#flow-outputs').innerHTML = `<div class="hint" style="color:var(--danger)">${esc(e.message)}</div>`
+    const color = e.job && e.job.stopped ? '--stopped' : '--danger';
+    $('#flow-outputs').innerHTML = `<div class="hint" style="color:var(${color})">${esc(e.message)}</div>`
       + (e.job && (e.job.outputs || []).length ? flowResultHtml(e.job) : '');
     $('#flow-result').style.display = '';
   } finally {

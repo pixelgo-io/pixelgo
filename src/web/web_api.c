@@ -1,3 +1,4 @@
+#include "budget.h"
 #include "http_server.h"
 #include "web_api.h"
 #include "fetch.h"
@@ -59,6 +60,16 @@ static int load_ws(const char *name, workspace_t *ws) {
     char path[MAX_PATH_LEN];
     snprintf(path, sizeof(path), "%s/%s", BASE_DIR, name);
     return workspace_load(ws, path);
+}
+
+#define BUDGET_ERROR "budget must be an amount in dollars, like \"0.50\", \"50c\" or \"off\""
+
+/* The optional "budget" of a request. Returns 0 if it is there but unreadable:
+   a budget that was meant and not understood must not become no budget. */
+static int read_budget(const cJSON *root, long *out) {
+    const cJSON *b = cJSON_GetObjectItemCaseSensitive(root, "budget");
+    if (!b) return 1;
+    return cJSON_IsString(b) && budget_parse(b->valuestring, out);
 }
 
 /* --- routes: workspaces --- */
@@ -158,6 +169,11 @@ static void route_agents_list(const http_req_t *req, http_res_t *res) {
             if (a->cfg.ai.max_iterations > 0)
                 cJSON_AddNumberToObject(o, "max_iterations", a->cfg.ai.max_iterations);
 
+            /* The same: only its own. 0 is "no limit, whatever the common one". */
+            if (a->cfg.ai.budget_micro_usd > 0 || a->cfg.ai.budget_micro_usd == BUDGET_OFF)
+                cJSON_AddNumberToObject(o, "budget_micro_usd",
+                    a->cfg.ai.budget_micro_usd > 0 ? (double)a->cfg.ai.budget_micro_usd : 0);
+
             cJSON *hosts = cJSON_CreateArray();
             for (int j = 0; j < a->cfg.ai.fetch_host_count; j++)
                 cJSON_AddItemToArray(hosts, cJSON_CreateString(a->cfg.ai.fetch_hosts[j]));
@@ -254,6 +270,12 @@ static void route_agent_create(const http_req_t *req, http_res_t *res) {
         if (cJSON_IsNumber(mi) && mi->valuedouble >= 1) {
             int v = (int)mi->valuedouble;
             agent.cfg.ai.max_iterations = v > 500 ? 500 : v;
+        }
+
+        if (!read_budget(root, &agent.cfg.ai.budget_micro_usd)) {
+            cJSON_Delete(root);
+            http_res_error(res, 400, BUDGET_ERROR);
+            return;
         }
 
         /* allowlist for run_command */
@@ -427,6 +449,9 @@ static void route_job_get(const http_req_t *req, http_res_t *res) {
             if (r) {
                 cJSON *nodes = cJSON_DetachItemFromObjectCaseSensitive(r, "nodes");
                 cJSON_AddItemToObject(o, "outputs", nodes ? nodes : cJSON_CreateArray());
+
+                if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "stopped")))
+                    cJSON_AddTrueToObject(o, "stopped");
 
                 cJSON *ti = cJSON_GetObjectItemCaseSensitive(r, "total_input_tokens");
                 cJSON *to = cJSON_GetObjectItemCaseSensitive(r, "total_output_tokens");
@@ -663,9 +688,12 @@ static void route_flow_run(const http_req_t *req, http_res_t *res) {
              json_get_string(root, "flow", flow, sizeof(flow));
     task[0] = 0;
     json_get_string(root, "task", task, sizeof(task));   /* optional */
+    long budget = BUDGET_UNSET;
+    int budget_ok = read_budget(root, &budget);
     cJSON_Delete(root);
 
     if (!ok) { http_res_error(res, 400, "required fields: ws, flow"); return; }
+    if (!budget_ok) { http_res_error(res, 400, BUDGET_ERROR); return; }
     if (!flow_path_ok(flow)) {
         http_res_error(res, 400, "invalid graph path (only examples/*.flow)");
         return;
@@ -711,7 +739,7 @@ static void route_flow_run(const http_req_t *req, http_res_t *res) {
     }
 
     char job_id[JOB_ID_LEN];
-    if (!job_start_flow(wsname, flow, task, job_id)) {
+    if (!job_start_flow(wsname, flow, task, budget, job_id)) {
         http_res_error(res, 500, "could not start the job");
         return;
     }

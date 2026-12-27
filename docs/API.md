@@ -216,7 +216,8 @@ The agents in a workspace.
   `"fetch_hosts": [string]` (hosts `fetch` may read; empty = any public host),
   `"send_hosts": [string]` (hosts `send` may send to; empty = nowhere) and
   `"approval": [string]` (tools that ask before running). With an iteration
-  limit of its own it also has `"max_iterations": number`. A `worker` agent has
+  limit of its own it also has `"max_iterations": number`, and with a budget of
+  its own `"budget_micro_usd": number` (0 = explicitly no limit). A `worker` agent has
   `"command": string`.
 - `400` — missing `ws`. `404` — no such workspace.
 
@@ -233,7 +234,8 @@ Creates an agent in a workspace.
   `send` added to its `approval` unless the body has `"send_unattended": true`.
   `max_iterations` (optional,
   number, 1 to 500) is this agent's own limit; without it the common one
-  applies. For `worker`:
+  applies. `budget` (optional, string like `"0.05"`, `"5c"` or `"off"`) is what
+  one run of this agent may cost. For `worker`:
   `command` (required).
 - `201` — `{"ok": true}`.
 - `400` — invalid body or fields. `404` — no such workspace. `500` — could not
@@ -432,8 +434,9 @@ A graph's structure, for drawing it.
 
 Runs a graph in a workspace, as a background job.
 
-- Body: `{"ws": string, "flow": string, "task": string}`; `ws` and `flow`
-  required, `task` optional.
+- Body: `{"ws": string, "flow": string, "task": string, "budget": string}`;
+  `ws` and `flow` required. `budget` is what the whole run may cost, written as
+  for an agent.
 - `202` — `{"ok": true, "job_id": string}`.
 - `400` — invalid body, path or graph, or the graph does not validate against
   the workspace. `404` — no such workspace. `500` — the job could not be
@@ -452,7 +455,8 @@ A job's state.
   `total_cost_micro_usd`, `total_cost_no_cache_micro_usd` (numbers). When
   `failed`: `"error": string`; a `flow` job then has the same `outputs` and
   totals, for what ran until the failure, and an entry has `"error": string`
-  when its agent said why it has no answer. `output` is the node's whole text. If the texts
+  when its agent said why it has no answer. If a budget ended the run, the job
+  and the entry of the agent that was stopped also have `"stopped": true`. `output` is the node's whole text. If the texts
   of all nodes together do not fit in the response, the longest are shortened;
   `output_cut` is then `true` and `output_bytes` is the size of the whole.
 - `400` — invalid id. `404` — no such job.

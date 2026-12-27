@@ -148,6 +148,10 @@ typedef struct {
      */
     int max_iterations;
 
+    /* How much one run of this agent may spend, in micro-dollars. 0 = not given,
+       it inherits PIXELGO_BUDGET; the other values are in budget.h. */
+    long budget_micro_usd;
+
     /* ===== DATA REQUEST APPROVAL GATEWAY (NEW) ===== */
     /*
      * approve_data_threshold_bytes: THREE states, not two -

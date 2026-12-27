@@ -38,6 +38,16 @@ typedef struct {
     long cost_micro_usd;
 } usage_t;
 
+/* Is there a price for this model? Without one its cost is reported as 0. */
+int usage_price_known(llm_provider_id_t provider, const char *model);
+
+/*
+ * Reads pricing.conf, once per process. To be called before a process moves into
+ * a workspace: from there the file is not found, or the one found is one that an
+ * agent wrote, with the prices it likes.
+ */
+void usage_load_prices(void);
+
 /* Adds the usage of `add` to `total`. */
 void usage_add(usage_t *total, const usage_t *add);
 

@@ -1,5 +1,8 @@
 #include "jobs.h"
+#include "agent_run.h"
+#include "budget.h"
 #include "handoff.h"
+#include "usage.h"
 #include "workspace.h"
 #include "ai_loop.h"
 #include "flow.h"
@@ -341,6 +344,7 @@ int job_start_chat(const char *ws_name, const char *agent_id,
        private files are written through absolute paths into agent->dir. */
     const char *workdir = agent->shared_dir[0] ? agent->shared_dir : agent->dir;
 
+    usage_load_prices();   /* before we move away from pricing.conf */
     if (chdir(workdir) != 0)
         job_finish_child(&job, 0, "", "cannot enter the working directory");
 
@@ -368,7 +372,7 @@ int job_start_chat(const char *ws_name, const char *agent_id,
 }
 
 int job_start_flow(const char *ws_name, const char *flow_file,
-                   const char *task, char out_id[JOB_ID_LEN]) {
+                   const char *task, long budget, char out_id[JOB_ID_LEN]) {
     job_t job;
     int r = job_fork("flow", &job, out_id);
     if (r < 0) return 0;
@@ -403,7 +407,11 @@ int job_start_flow(const char *ws_name, const char *flow_file,
     if (jobs_events_path(job.id, evpath, sizeof(evpath)))
         setenv("PIXELGO_EVENTS_FILE", evpath, 1);
 
+    if (!budget_run_begin(budget_for_run(budget)))
+        job_finish_child(&job, 0, "", "the budget of the run cannot be kept "
+                         "(is PIXELGO_RUN_BUDGET an amount, like 0.50?)");
     int rc = orchestrator_run(&ws, &g, (task && task[0]) ? task : NULL);
+    budget_run_end();
 
     events_close();
 
@@ -434,6 +442,7 @@ int job_start_flow(const char *ws_name, const char *flow_file,
         handoff_read_error(a->dir, why, sizeof(why));
         if (why[0]) {
             cJSON_AddStringToObject(no, "error", why);
+            if (agent_stopped_by_budget(a)) cJSON_AddTrueToObject(no, "stopped");
             if (!failure[0]) snprintf(failure, sizeof(failure), "%.100s: %.390s", a->id, why);
         }
 
@@ -480,6 +489,7 @@ int job_start_flow(const char *ws_name, const char *flow_file,
     /* We package the outputs AND the total cost. */
     cJSON *wrapper = cJSON_CreateObject();
     cJSON_AddItemToObject(wrapper, "nodes", outputs);
+    if (rc == RUN_STOPPED_BY_BUDGET) cJSON_AddTrueToObject(wrapper, "stopped");
     cJSON_AddNumberToObject(wrapper, "total_input_tokens", (double)total_in);
     cJSON_AddNumberToObject(wrapper, "total_output_tokens", (double)total_out);
     cJSON_AddNumberToObject(wrapper, "total_cache_write_tokens", (double)total_cache_write);

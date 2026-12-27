@@ -24,6 +24,9 @@ int agent_stop(agent_t *agent);
 /* Runs the agent supervised: start + wait, and if it fails (not on timeout, not
    on exit code 0) restarts it for up to max_restarts attempts.
    Returns 0 if it eventually succeeded, -1 otherwise. */
+/* Did its last run end because a budget was reached? */
+int agent_stopped_by_budget(const agent_t *agent);
+
 int agent_run_supervised(agent_t *agent, const char *task, int max_restarts);
 
 #endif

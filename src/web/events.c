@@ -126,6 +126,14 @@ void event_node_failed(const char *node, const char *error) {
          now_ms() - g_start_ms, n, e);
 }
 
+void event_node_stopped(const char *node, const char *why, long cost_micro_usd) {
+    char n[128], e[600];
+    json_escape(node, n, sizeof(n));
+    json_escape(why ? why : "", e, sizeof(e));
+    emit("{\"t\":\"node_stopped\",\"ms\":%lld,\"node\":\"%s\",\"why\":\"%s\","
+         "\"cost_micro_usd\":%ld}", now_ms() - g_start_ms, n, e, cost_micro_usd);
+}
+
 void event_edge_flow(const char *from, const char *to, long bytes,
                      const char *condition) {
     char f[128], t[128], c[128];
@@ -154,6 +162,13 @@ void event_graph_failed(const char *error) {
     char e[256];
     json_escape(error ? error : "", e, sizeof(e));
     emit("{\"t\":\"graph_failed\",\"ms\":%lld,\"error\":\"%s\"}",
+         now_ms() - g_start_ms, e);
+}
+
+void event_graph_stopped(const char *why) {
+    char e[256];
+    json_escape(why ? why : "", e, sizeof(e));
+    emit("{\"t\":\"graph_stopped\",\"ms\":%lld,\"why\":\"%s\"}",
          now_ms() - g_start_ms, e);
 }
 

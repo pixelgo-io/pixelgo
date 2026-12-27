@@ -63,6 +63,9 @@ void event_node_done(const char *node, long input_tokens, long output_tokens,
 
 void event_node_failed(const char *node, const char *error);
 
+/* A budget stopped it: it did not break, it was not allowed to go on. */
+void event_node_stopped(const char *node, const char *why, long cost_micro_usd);
+
 /* A message passes from `from` to `to`. bytes = the message size (the frontend
    can make the pixel thicker if the message is larger). `condition` is the marker
    that activated the conditional edge (or "" if unconditional). */
@@ -74,6 +77,7 @@ void event_handoff_cut(const char *from, const char *to, long passed, long total
 
 void event_graph_done(long total_cost_micro_usd, long total_ms);
 void event_graph_failed(const char *error);
+void event_graph_stopped(const char *why);
 
 /* --- events from inside the agent (the live journal below the graph) --- */
 
