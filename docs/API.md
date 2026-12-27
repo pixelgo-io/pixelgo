@@ -94,7 +94,7 @@ a client must not rely on it until its status changes.
 | POST | `/api/flow/diagram` | `application/json; charset=utf-8` | 16384 | implemented |
 | POST | `/api/flow/graph` | `application/json; charset=utf-8` | 32768 | implemented |
 | POST | `/api/flow/run` | `application/json; charset=utf-8` | 4096 | implemented |
-| GET | `/api/jobs/{id}` | `application/json; charset=utf-8` | 67584 | implemented |
+| GET | `/api/jobs/{id}` | `application/json; charset=utf-8` | 264192 | implemented |
 | GET | `/api/jobs/{id}/events` | `application/json; charset=utf-8` | 131072 | implemented |
 | GET | `/api/jobs/{id}/data-edit-source` | `text/plain; charset=utf-8` | 4194304 | implemented |
 | POST | `/api/jobs/{id}/approve` | `application/json; charset=utf-8` | 4096 | implemented |
@@ -446,10 +446,13 @@ A job's state.
 - `200` — `{"id": string, "kind": "chat" | "flow",
   "status": "running" | "done" | "failed", ...}`. When `done`: a `chat` job has
   `"reply": string`; a `flow` job has `"outputs": [...]` (one entry per node,
-  with `visits` and the cost of all its visits together) and the totals `total_input_tokens`, `total_output_tokens`,
+  with `output`, `output_bytes`, `output_cut`, `visits` and the cost of all its
+  visits together) and the totals `total_input_tokens`, `total_output_tokens`,
   `total_cache_write_tokens`, `total_cache_read_tokens`,
   `total_cost_micro_usd`, `total_cost_no_cache_micro_usd` (numbers). When
-  `failed`: `"error": string`.
+  `failed`: `"error": string`. `output` is the node's whole text. If the texts
+  of all nodes together do not fit in the response, the longest are shortened;
+  `output_cut` is then `true` and `output_bytes` is the size of the whole.
 - `400` — invalid id. `404` — no such job.
 
 ### `GET /api/jobs/{id}/events`

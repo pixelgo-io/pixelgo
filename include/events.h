@@ -69,6 +69,9 @@ void event_node_failed(const char *node, const char *error);
 void event_edge_flow(const char *from, const char *to, long bytes,
                      const char *condition);
 
+/* Not everything `from` wrote reached `to`: `passed` of `total` bytes did. */
+void event_handoff_cut(const char *from, const char *to, long passed, long total);
+
 void event_graph_done(long total_cost_micro_usd, long total_ms);
 void event_graph_failed(const char *error);
 

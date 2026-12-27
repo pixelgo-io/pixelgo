@@ -137,6 +137,14 @@ void event_edge_flow(const char *from, const char *to, long bytes,
          now_ms() - g_start_ms, f, t, bytes, c);
 }
 
+void event_handoff_cut(const char *from, const char *to, long passed, long total) {
+    char f[128], t[128];
+    json_escape(from, f, sizeof(f));
+    json_escape(to, t, sizeof(t));
+    emit("{\"t\":\"handoff_cut\",\"ms\":%lld,\"from\":\"%s\",\"to\":\"%s\","
+         "\"passed\":%ld,\"total\":%ld}", now_ms() - g_start_ms, f, t, passed, total);
+}
+
 void event_graph_done(long total_cost_micro_usd, long total_ms) {
     emit("{\"t\":\"graph_done\",\"ms\":%lld,\"total_cost_micro_usd\":%ld,\"total_ms\":%ld}",
          now_ms() - g_start_ms, total_cost_micro_usd, total_ms);

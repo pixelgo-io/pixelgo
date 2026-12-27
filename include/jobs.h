@@ -30,7 +30,9 @@
 
 #define JOBS_DIR "jobs"
 #define JOB_ID_LEN 32
-#define JOB_RESULT_MAX 65536
+/* Room for a graph of several agents with their whole answers. When even this is
+   not enough, each text is shortened and marked - see job_start_flow. */
+#define JOB_RESULT_MAX 262144
 
 typedef enum {
     JOB_RUNNING,

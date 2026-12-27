@@ -1,3 +1,4 @@
+#include "handoff.h"
 #include "send.h"
 #include "ai_loop.h"
 #include "provider.h"
@@ -17,6 +18,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <termios.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -305,22 +307,19 @@ static int ask_approval(const char *agent_id, const char *tool_name,
 /* Extracts and logs the final text (the type=text blocks) from a content[]. */
 static void print_final_text(agent_t *agent, const cJSON *content_array,
                              char *capture, size_t capture_size) {
-    char text[TOOL_RESULT_MAX];
-    text[0] = 0;
-    size_t off = 0;
+    text_t whole = {0};
+    text_add(&whole, "%s", "");
 
     const cJSON *block = NULL;
     cJSON_ArrayForEach(block, content_array) {
         const cJSON *type = cJSON_GetObjectItemCaseSensitive(block, "type");
         if (cJSON_IsString(type) && strcmp(type->valuestring, "text") == 0) {
             const cJSON *t = cJSON_GetObjectItemCaseSensitive(block, "text");
-            if (cJSON_IsString(t) && t->valuestring) {
-                int n = snprintf(text + off, sizeof(text) - off, "%s", t->valuestring);
-                if (n > 0) off += (size_t)n;
-                if (off >= sizeof(text) - 1) break;
-            }
+            if (cJSON_IsString(t) && t->valuestring)
+                text_add(&whole, "%s", t->valuestring);
         }
     }
+    const char *text = whole.data ? whole.data : "";
     LOG_I("ai_loop: agent=%s finished. Final response: %s", agent->id, text);
 
     /* If the caller wants the response back (web API), we copy it. Otherwise we
@@ -347,6 +346,7 @@ static void print_final_text(agent_t *agent, const cJSON *content_array,
     } else {
         LOG_W("ai_loop: could not write _output.txt for agent=%s", agent->id);
     }
+    free(whole.data);
 }
 
 static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_history,
@@ -368,27 +368,30 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
        combine it with the base task. This way an agent receives both its fixed
        instruction and the previous agent's output. The file is in the current dir
        (the agent runs with chdir into its sandbox). */
-    char effective_task[32768];   /* the task and the message, both in full */
-    effective_task[0] = 0;
+    text_t effective_task = {0};   /* the task and the message, both in full */
     {
         char inpath[MAX_PATH_LEN + 24];
         snprintf(inpath, sizeof(inpath), "%s/_input.txt", agent->dir);
-        FILE *inf = fopen(inpath, "r");
-        if (inf) {
-            char incoming[8192];
-            size_t rn = fread(incoming, 1, sizeof(incoming) - 1, inf);
-            incoming[rn] = 0;
-            fclose(inf);
-            if (task && task[0])
-                snprintf(effective_task, sizeof(effective_task),
-                         "%s\n\n--- Message from the previous agent ---\n%s",
-                         task, incoming);
-            else
-                snprintf(effective_task, sizeof(effective_task), "%s", incoming);
+        /* As large as it is: whoever wrote it has already limited it, and said
+           so in the text. */
+        size_t size = 0;
+        char *incoming = handoff_read(inpath, SIZE_MAX / 2, &size);
+        int built;
+        if (incoming) {
+            built = task && task[0]
+                ? text_add(&effective_task, "%s\n\n--- Message from the previous agent ---\n%s",
+                           task, incoming)
+                : text_add(&effective_task, "%s", incoming);
             LOG_I("ai_loop: agent=%s received input from the previous node (%zu bytes)",
-                  agent->id, rn);
+                  agent->id, size);
+            free(incoming);
         } else {
-            snprintf(effective_task, sizeof(effective_task), "%s", task ? task : "");
+            built = text_add(&effective_task, "%s", task ? task : "");
+        }
+        if (!built) {
+            LOG_E("ai_loop: out of memory preparing the task of agent=%s", agent->id);
+            free(effective_task.data);
+            return -1;
         }
     }
 
@@ -399,6 +402,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
     cJSON *messages = persist_history ? history_load(agent) : cJSON_CreateArray();
     if (!messages) {
         LOG_E("ai_loop: history allocation failed");
+        free(effective_task.data);
         return -1;
     }
 
@@ -407,7 +411,8 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
        measured together with the task that is about to be added - and
        measured in tokens rather than counted in messages. */
 
-    history_add_user_text(messages, effective_task);
+    history_add_user_text(messages, effective_task.data);
+    free(effective_task.data);
 
     /* Tool definitions - built once, kept as a cJSON node (the provider layer
        translates them into each API's format). */
