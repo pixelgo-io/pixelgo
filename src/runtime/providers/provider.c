@@ -175,7 +175,9 @@ int provider_call(const agent_t *agent, const cJSON *messages, const cJSON *tool
 
     LOG_E("provider[%s]: all retries failed", entry->name);
     out->ok = 0;
-    snprintf(out->error, sizeof(out->error), "all retries failed");
+    char last[400];
+    snprintf(last, sizeof(last), "%.399s", out->error);
+    snprintf(out->error, sizeof(out->error), "all retries failed, the last with: %s", last);
     return -1;
 }
 

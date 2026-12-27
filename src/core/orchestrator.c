@@ -251,7 +251,10 @@ static void report_costs(workspace_t *ws, const flow_graph_t *g) {
 
         char cost[24];
         usage_format_cost(u.cost_micro_usd, cost, sizeof(cost));
-        const char *stopped = agent_stopped_by_budget(a) ? "  STOPPED by a budget" : "";
+        int outcome = agent_outcome(a);
+        char stopped[64] = "";
+        if (run_stopped(outcome))
+            snprintf(stopped, sizeof(stopped), "  STOPPED: %s", run_reason(outcome));
         if (u.cache_write_tokens || u.cache_read_tokens) {
             LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld cache_w=%-6ld cache_r=%-6ld %s%s",
                   a->id, visits, provider_to_string(prov), model,
@@ -320,6 +323,40 @@ static void report_costs(workspace_t *ws, const flow_graph_t *g) {
     }
 }
 
+static char g_why[600];   /* see orchestrator_why() */
+
+const char *orchestrator_why(void) {
+    return g_why;
+}
+
+/* The one way a graph ends before END: says it in the live log and remembers it.
+   Returns `outcome`, so it can be returned on. */
+static int graph_ends(int outcome, const char *node, const char *why) {
+    snprintf(g_why, sizeof(g_why), "%.100s%s%.480s", node ? node : "", node ? ": " : "", why);
+    if (run_stopped(outcome)) event_graph_stopped(g_why);
+    else event_graph_failed(g_why);
+    return outcome;
+}
+
+/* Why a node did not finish. An AI agent has written it down; for the rest it is
+   known from how the process ended, and written down here. */
+static void node_why(const agent_t *a, char *out, size_t out_size) {
+    handoff_read_error(a->dir, out, out_size);
+    if (out[0]) return;
+
+    if (a->status == AGENT_TIMEOUT)
+        snprintf(out, out_size, "stopped by its time limit of %ld seconds", a->limits.timeout_seconds);
+    else if (shutdown_requested())
+        snprintf(out, out_size, "pixelgo was stopped");
+    else if (a->exit_code < 0)
+        snprintf(out, out_size, "its process was killed or crashed");
+    else if (a->type == AGENT_TYPE_WORKER)
+        snprintf(out, out_size, "the command ended with exit code %d", a->exit_code);
+    else
+        snprintf(out, out_size, "the agent failed (see the log)");
+    handoff_write_error(a->dir, out);
+}
+
 static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                                   const char *initial_task) {
     char frontier[MAX_FRONTIER][MAX_STR];
@@ -369,8 +406,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
         LOG_E("orch: '%s' cannot run: %s", a->id, why);
         handoff_write_error(a->dir, why);
         event_node_failed(a->id, why);
-        event_graph_failed("nothing was started");
-        return -1;
+        return graph_ends(RUN_FAILED, a->id, why);
     }
 
     for (int step = 0; step < ORCH_MAX_STEPS; step++) {
@@ -382,8 +418,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
          */
         if (shutdown_requested()) {
             LOG_W("orch: shutdown requested, not starting step %d", step + 1);
-            event_graph_failed("the server is shutting down");
-            return -1;
+            return graph_ends(RUN_STOPPED_BY_SHUTDOWN, NULL, "pixelgo was stopped");
         }
 
         LOG_I("orch: step %d - running %d node(s) in parallel", step + 1, frontier_count);
@@ -397,7 +432,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             if (!a) {
                 LOG_E("orch: node '%s' has no corresponding agent", frontier[i]);
                 for (int k = 0; k < running_count; k++) agent_stop(running[k]);
-                return -1;
+                return graph_ends(RUN_FAILED, frontier[i], "it could not be started");
             }
 
             int has_input = 0;
@@ -417,7 +452,7 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             if (!task_text) {
                 LOG_E("orch: out of memory");
                 for (int k = 0; k < running_count; k++) agent_stop(running[k]);
-                return -1;
+                return graph_ends(RUN_FAILED, frontier[i], "it could not be started");
             }
             const char *base_task = orch_node_task(
                 task_text, task_size, initial_task, step == 0,
@@ -435,34 +470,41 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             if (started != 0) {
                 LOG_E("orch: starting node '%s' failed", a->id);
                 for (int k = 0; k < running_count; k++) agent_stop(running[k]);
-                return -1;
+                return graph_ends(RUN_FAILED, frontier[i], "it could not be started");
             }
             running[running_count++] = a;
         }
 
         /* --- BARRIER: we wait for ALL the started nodes --- */
         long long step_start = now_ms();
-        int failed = 0;
-        char stopped[MAX_STR] = "";   /* a node that a budget did not let go on */
+        /* the first node that failed, or else the first that was stopped */
+        int outcome = RUN_OK;
+        char ended_node[MAX_STR] = "", ended_why[512] = "";
 
         for (int i = 0; i < running_count; i++) {
-            int ended = agent_wait(running[i]);
-            if (ended != 0 && agent_stopped_by_budget(running[i])) {
+            agent_t *a = running[i];
+            if (agent_wait(a) != 0) {
                 char why[512];
-                usage_t u = {0};
-                handoff_read_error(running[i]->dir, why, sizeof(why));
-                read_agent_usage(running[i], &u, NULL, 0, NULL, NULL);
-                int n = node_index(g, running[i]->id);
-                event_node_stopped(running[i]->id, why,
-                                   u.cost_micro_usd - (n >= 0 ? before[n].cost_micro_usd : 0));
-                snprintf(stopped, sizeof(stopped), "%s", running[i]->id);
-            } else if (ended != 0) {
-                LOG_E("orch: node '%s' failed (status=%d)",
-                      running[i]->id, running[i]->status);
-                char why[512];
-                handoff_read_error(running[i]->dir, why, sizeof(why));
-                event_node_failed(running[i]->id, why[0] ? why : "the agent failed");
-                failed = 1;
+                node_why(a, why, sizeof(why));
+
+                int how = shutdown_requested() ? RUN_STOPPED_BY_SHUTDOWN : agent_outcome(a);
+                if (how == RUN_OK) how = RUN_FAILED;
+                if (run_stopped(how)) {
+                    LOG_W("orch: node '%s' was stopped: %s", a->id, why);
+                    usage_t u = {0};
+                    read_agent_usage(a, &u, NULL, 0, NULL, NULL);
+                    int n = node_index(g, a->id);
+                    event_node_stopped(a->id, why,
+                                       u.cost_micro_usd - (n >= 0 ? before[n].cost_micro_usd : 0));
+                } else {
+                    LOG_E("orch: node '%s' failed: %s", a->id, why);
+                    event_node_failed(a->id, why);
+                }
+                if (outcome == RUN_OK || (run_stopped(outcome) && !run_stopped(how))) {
+                    outcome = how;
+                    snprintf(ended_node, sizeof(ended_node), "%s", a->id);
+                    snprintf(ended_why, sizeof(ended_why), "%s", why);
+                }
             } else {
                 /* node finished successfully: we report the cost and duration */
                 usage_t sum = {0}, u;
@@ -479,20 +521,12 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                                 u.cost_micro_usd, (long)(now_ms() - step_start));
             }
         }
-        if (failed) {
-            LOG_E("orch: at least one node failed, stopping the graph");
-            event_graph_failed("a node failed");
-            return -1;
-        }
-        if (stopped[0]) {
+        if (outcome != RUN_OK) {
             /* What it has so far is not passed on: half a review reads like a
                whole one. */
-            char why[MAX_STR + 64];
-            snprintf(why, sizeof(why), "a budget stopped '%s'", stopped);
-            LOG_W("orch: %s, stopping the graph", why);
-            event_graph_stopped(why);
+            LOG_W("orch: '%s' did not finish, the graph ends here", ended_node);
             report_costs(ws, g);
-            return RUN_STOPPED_BY_BUDGET;
+            return graph_ends(outcome, ended_node, ended_why);
         }
 
         completed_count = 0;
@@ -616,10 +650,9 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
                that was never done. A last node with no edges at all is fine. */
             if (!reached_end && stuck[0]) {
                 char why[MAX_STR + 64];
-                snprintf(why, sizeof(why), "'%s' wrote none of the expected markers", stuck);
-                event_graph_failed(why);
+                snprintf(why, sizeof(why), "wrote none of the expected markers");
                 report_costs(ws, g);
-                return -1;
+                return graph_ends(RUN_FAILED, stuck, why);
             }
 
             /* the cost total, for the final event */
@@ -639,8 +672,10 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
 
     LOG_E("orch: reached the limit of %d steps (possibly a loop that does not close)",
           ORCH_MAX_STEPS);
-    event_graph_failed("reached the limit of steps, the loop does not close");
-    return -1;
+    report_costs(ws, g);
+    char why[96];
+    snprintf(why, sizeof(why), "stopped after %d steps, the loop does not close", ORCH_MAX_STEPS);
+    return graph_ends(RUN_STOPPED_BY_STEPS, NULL, why);
 }
 
 /* A run's id: the same shape as a job id, and unique for the same reasons. */
@@ -671,6 +706,7 @@ static void generate_run_id(char out[32]) {
 int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial_task) {
     char run_id[32];
     generate_run_id(run_id);
+    g_why[0] = 0;
 
     for (int i = 0; i < ws->agent_count; i++)
         snprintf(ws->agents[i].run_id, sizeof(ws->agents[i].run_id), "%s", run_id);
@@ -682,6 +718,7 @@ int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial
         if (!a) continue;
         usage_clear_dir(a->dir);
         a->exit_code = 0;
+        a->status = AGENT_STOPPED;
         /* also of a node this run may not reach: its old answer is not a result */
         handoff_clear(a->dir);
     }

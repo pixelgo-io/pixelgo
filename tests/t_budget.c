@@ -214,7 +214,7 @@ static void test_runs(void) {
     ok("the live log says stopped", logged("node_stopped") && logged("graph_stopped"));
     ok("and not failed", !logged("node_failed") && !logged("graph_failed"));
     cJSON *r = cJSON_Parse(job.result);
-    ok("so does the result", cJSON_IsTrue(in_result(r, "stopped")));
+    eq_int("so does the job", job.info.outcome, RUN_STOPPED_BY_BUDGET);
     cJSON *n = cJSON_GetArrayItem(in_result(r, "nodes"), 0);
     ok("and its entry", cJSON_IsTrue(in_result(n, "stopped")));
     ok("with what it cost", in_result(r, "total_cost_micro_usd")->valuedouble == 30000);
@@ -247,7 +247,7 @@ static void test_runs(void) {
     eq_int("no request was sent", *g_requests, 0);
     ok("it names the agent and the model", strstr(job.error, "odd: ") && strstr(job.error, "claude-unheard-of"));
     r = cJSON_Parse(job.result);
-    ok("this one failed, it was not stopped", job.status == JOB_FAILED && !in_result(r, "stopped"));
+    ok("this one failed, it was not stopped", job.status == JOB_FAILED && job.info.outcome == RUN_FAILED);
     cJSON_Delete(r);
 }
 
@@ -276,7 +276,7 @@ static void test_not_started_again(void) {
     *g_requests = 0;
     ok("it does not succeed", agent_run_supervised(a, "t", 1) != 0);
     eq_int("three requests, not six", *g_requests, 3);
-    ok("it is known why", agent_stopped_by_budget(a));
+    ok("it is known why", agent_outcome(a) == RUN_STOPPED_BY_BUDGET);
 }
 
 /* pricing.conf is next to the program; agents work in a directory they can

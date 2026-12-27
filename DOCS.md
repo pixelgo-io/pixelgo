@@ -1480,6 +1480,18 @@ Now each agent run is a **job**:
 Job state is kept on disk (`jobs/<id>.json`), not in memory — the child is a
 different process, memory is not shared after `fork`.
 
+**What ran while you were away** is in the page under **Runs**, or at
+`GET /api/jobs`: every graph and chat, newest first, with how it ended, why, how
+long it took and what it cost, and the totals above them.
+
+A run is `done`, `stopped` or `failed`, and the last two are not the same.
+*Stopped* means it reached a limit: a budget, the iterations of an agent, the
+steps of a graph, a time limit, or pixelgo itself was stopped. It did what it was
+told. *Failed* means something went wrong.
+
+Records are kept for 14 days and then deleted. Runs started in the terminal with
+`pixelgo flow run` have no record; they print how they ended.
+
 **Crash detection:** if the file says `running` but the process no longer exists
 (segfault, OOM-kill), `job_get` marks the job `failed`. Otherwise it would stay
 "running" forever.
@@ -1629,6 +1641,7 @@ behind a reverse proxy with encryption and authentication.
 | POST | `/api/agents` | `{ws, id, type, provider, model, system_prompt, tools[], allowlist[]}` | `{ok}` |
 | POST | `/api/chat` | `{ws, agent, message}` | **`202 {job_id}`** |
 | POST | `/api/flow/run` | `{ws, flow, task}` | **`202 {job_id}`** |
+| GET | `/api/jobs` | — | the list of runs and its totals, see `docs/API.md` |
 | GET | `/api/jobs/<id>` | — | `{status, reply\|outputs\|error}` |
 | GET | `/api/history?ws=X&agent=Y` | — | messages |
 | POST | `/api/history/reset` | `{ws, agent}` | `{ok}` |

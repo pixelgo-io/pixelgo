@@ -452,7 +452,8 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
             LOG_W("ai_loop: agent=%s stopping at iteration %d, the server is "
                   "shutting down", agent->id, iter + 1);
             shutdown_stop = 1;
-            rc = -1;
+            rc = RUN_STOPPED_BY_SHUTDOWN;
+            snprintf(reason, sizeof(reason), "pixelgo was stopped");
             break;   /* out through the normal tail: the history is still saved */
         }
 
@@ -644,6 +645,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
                 if (!allowed) {
                     LOG_W("ai_loop: agent=%s data request denied, stopping",
                           agent->id);
+                    snprintf(reason, sizeof(reason), "sending the request was not allowed");
                     break;
                 }
             }
@@ -686,6 +688,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
                 continue;
             }
             LOG_E("ai_loop: provider call failed: %.300s", presp.error);
+            snprintf(reason, sizeof(reason), "the model call failed: %.400s", presp.error);
             provider_response_free(&presp);
             break;
         }
@@ -714,6 +717,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
         if (strcmp(presp.stop_reason, "cut") == 0) {
             snprintf(reason, sizeof(reason), "%s", presp.error);
             LOG_E("ai_loop: agent=%s did not finish: %s", agent->id, reason);
+            rc = RUN_CUT;
             provider_response_free(&presp);
             break;
         }
@@ -815,6 +819,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
        one thing. It is not a failure of the provider, and saying so sent people
        to look at an API key that was fine. */
     if (rc != 0 && !shutdown_stop && iter >= max_iterations) {
+        rc = RUN_STOPPED_BY_ITERATIONS;
         LOG_E("ai_loop: agent=%s stopped without a final response: it reached its "
               "limit of %d iteration(s) - raise it with %s",
               agent->id, max_iterations,
@@ -824,7 +829,7 @@ static int ai_loop_run_internal(agent_t *agent, const char *task, int persist_hi
                  "stopped before an answer: %s limit of %d iteration%s was reached",
                  limit_from_agent ? "this agent's own" : "the common",
                  max_iterations, max_iterations == 1 ? "" : "s");
-    } else if (rc != 0 && rc != RUN_STOPPED_BY_BUDGET && !shutdown_stop) {
+    } else if (rc != 0 && !run_stopped(rc)) {
         LOG_E("ai_loop: agent=%s stopped without a final response - "
               "the reason is above", agent->id);
     }

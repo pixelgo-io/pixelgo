@@ -439,7 +439,7 @@ static int cmd_agent_run(const char *ws_name, const char *agent_id, const char *
 
     const char *st = "OK";
     if (agent->status == AGENT_TIMEOUT) st = "TIMEOUT";
-    else if (agent_stopped_by_budget(agent)) st = "STOPPED by its budget";
+    else if (run_stopped(agent_outcome(agent))) st = "STOPPED";
     else if (agent->status != AGENT_STOPPED) st = "FAILED";
     printf("Agent '%s' finished, status=%s (exit=%d)\n", agent_id, st, agent->exit_code);
     return rc == 0 ? 0 : 1;
@@ -565,8 +565,7 @@ static int cmd_serve(int port, int as_daemon) {
         if (daemon_claim_pidfile(port) != 0) return 1;
     }
 
-    /* We clean up old jobs (over 24h) at startup. */
-    jobs_cleanup(24 * 3600);
+    jobs_cleanup(JOBS_KEEP_SECONDS);   /* and again whenever a job starts */
 
     /*
      * The counters, BEFORE http_serve, and that order is the whole design.
@@ -628,8 +627,8 @@ static int cmd_flow_run(const char *ws_name, const char *flow_file, const char *
     }
     int rc = orchestrator_run(&ws, &g, task);
     budget_run_end();
-    printf("Graph finished, status=%s\n", rc == 0 ? "OK" :
-           rc == RUN_STOPPED_BY_BUDGET ? "STOPPED by a budget" : "FAILED");
+    printf("Graph finished, status=%s\n", rc == 0 ? "OK" : run_stopped(rc) ? "STOPPED" : "FAILED");
+    if (rc != 0 && orchestrator_why()[0]) printf("  %s\n", orchestrator_why());
     return rc == 0 ? 0 : 1;
 }
 
