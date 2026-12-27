@@ -1,3 +1,4 @@
+#include "budget.h"
 #include "workspace.h"
 #include "data_request_audit.h"
 #include "agent_run.h"
@@ -55,6 +56,9 @@ static void print_usage(void) {
         "                                         which falls back to the built-in default. A node that\n"
         "                                         writes one answer needs about 2; one that builds and\n"
         "                                         fixes may need 30.\n"
+        "                   --budget <amount>: what one run of this agent may cost, e.g. \"0.05\", \"5c\" or\n"
+        "                                      \"off\". It is stopped before the next request once it has\n"
+        "                                      spent that. Default: PIXELGO_BUDGET, otherwise no limit\n"
         "                   --data-threshold <size>: ask you before a request over this size is sent to the\n"
         "                                            provider, e.g. \"500KB\", \"2MB\", or \"off\" to explicitly\n"
         "                                            disable it for this agent. Default: inherits\n"
@@ -62,7 +66,9 @@ static void print_usage(void) {
         "  agent run  <workspace> <agent_id> [task]        (single question)\n"
         "  agent chat <workspace> <agent_id> [--reset]    (conversation, remembers)\n"
         "  agent list <workspace>\n"
-        "  flow run     <workspace> <file.flow> [task]\n"
+        "  flow run     <workspace> <file.flow> [task] [--budget <amount>]\n"
+        "                   --budget: what the whole run may cost, all agents together. Default:\n"
+        "                             PIXELGO_RUN_BUDGET, otherwise no limit\n"
         "  flow diagram <file.flow>\n"
         "\n"
         "  serve [port] [--daemon]                        (web interface, default 8080)\n"
@@ -199,6 +205,7 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
                              const char *data_threshold_str,
                              const char *cache_str,
                              const char *max_iterations_str,
+                             const char *budget_str,
                              const char *fetch_hosts_csv,
                              const char *send_hosts_csv,
                              int send_unattended) {
@@ -330,6 +337,14 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
         }
     }
 
+    /* An error, not a warning like the settings around it: going on would leave
+       no limit where somebody asked for one. */
+    if (budget_str && !budget_parse(budget_str, &agent.cfg.ai.budget_micro_usd)) {
+        fprintf(stderr, "--budget '%s' is not an amount (expected e.g. $5, 0.50, 50c "
+                        "or off)\n", budget_str);
+        return 1;
+    }
+
     agent.cfg.ai.approve_data_threshold_bytes = -1;
     if (data_threshold_str && data_threshold_str[0]) {
         long bytes = 0;
@@ -379,6 +394,11 @@ static int cmd_agent_add_ai(const char *ws_name, const char *agent_id,
     for (int i = 0; i < agent.cfg.ai.approval_count; i++)
         printf("%s%s%s", i ? ", " : "  requires your approval for: ",
                agent.cfg.ai.approval_tools[i], i + 1 == agent.cfg.ai.approval_count ? "\n" : "");
+    if (agent.cfg.ai.budget_micro_usd > 0) {
+        char amount[32];
+        budget_format(agent.cfg.ai.budget_micro_usd, amount, sizeof(amount));
+        printf("  budget: %s per run\n", amount);
+    }
     if (agent.cfg.ai.approve_data_threshold_bytes > 0)
         printf("  requires your approval for requests over %ld bytes\n",
                agent.cfg.ai.approve_data_threshold_bytes);
@@ -419,6 +439,7 @@ static int cmd_agent_run(const char *ws_name, const char *agent_id, const char *
 
     const char *st = "OK";
     if (agent->status == AGENT_TIMEOUT) st = "TIMEOUT";
+    else if (agent_stopped_by_budget(agent)) st = "STOPPED by its budget";
     else if (agent->status != AGENT_STOPPED) st = "FAILED";
     printf("Agent '%s' finished, status=%s (exit=%d)\n", agent_id, st, agent->exit_code);
     return rc == 0 ? 0 : 1;
@@ -572,7 +593,8 @@ static int cmd_serve(int port, int as_daemon) {
     return 0;
 }
 
-static int cmd_flow_run(const char *ws_name, const char *flow_file, const char *task) {
+static int cmd_flow_run(const char *ws_name, const char *flow_file, const char *task,
+                        long budget) {
     char ws_path[MAX_PATH_LEN];
     snprintf(ws_path, MAX_PATH_LEN, "%s/%s", BASE_DIR, ws_name);
 
@@ -600,8 +622,14 @@ static int cmd_flow_run(const char *ws_name, const char *flow_file, const char *
        Ctrl+C has to be relayed rather than left to the terminal. */
     shutdown_install_handlers(0);
 
+    if (!budget_run_begin(budget_for_run(budget))) {
+        fprintf(stderr, "The budget of the run cannot be kept, so nothing was started\n");
+        return 1;
+    }
     int rc = orchestrator_run(&ws, &g, task);
-    printf("Graph finished, status=%s\n", rc == 0 ? "OK" : "FAILED");
+    budget_run_end();
+    printf("Graph finished, status=%s\n", rc == 0 ? "OK" :
+           rc == RUN_STOPPED_BY_BUDGET ? "STOPPED by a budget" : "FAILED");
     return rc == 0 ? 0 : 1;
 }
 
@@ -685,6 +713,7 @@ int main(int argc, char **argv) {
                 const char *data_threshold = NULL;
                 const char *cache = NULL;
                 const char *max_iterations = NULL;
+                const char *budget = NULL;
                 const char *fetch_hosts = NULL;
                 const char *send_hosts = NULL;
                 int send_unattended = 0;
@@ -697,6 +726,8 @@ int main(int argc, char **argv) {
                         cache = argv[++i];
                     } else if (strcmp(argv[i], "--max-iterations") == 0 && i + 1 < argc) {
                         max_iterations = argv[++i];
+                    } else if (strcmp(argv[i], "--budget") == 0) {
+                        budget = i + 1 < argc ? argv[++i] : "";
                     } else if (strcmp(argv[i], "--fetch-hosts") == 0 && i + 1 < argc) {
                         fetch_hosts = argv[++i];
                     } else if (strcmp(argv[i], "--send-hosts") == 0 && i + 1 < argc) {
@@ -709,7 +740,7 @@ int main(int argc, char **argv) {
                 }
                 return cmd_agent_add_ai(argv[4], argv[5], argv[6], argv[7], argv[8],
                                         argv[9], allow, approve, data_threshold, cache,
-                                        max_iterations, fetch_hosts,
+                                        max_iterations, budget, fetch_hosts,
                                         send_hosts, send_unattended);
             }
         }
@@ -758,8 +789,21 @@ int main(int argc, char **argv) {
 
     if (strcmp(argv[1], "flow") == 0 && argc >= 3) {
         if (strcmp(argv[2], "run") == 0 && argc >= 5) {
-            const char *task = argc >= 6 ? argv[5] : NULL;
-            return cmd_flow_run(argv[3], argv[4], task);
+            const char *task = NULL;
+            long budget = BUDGET_UNSET;
+            for (int i = 5; i < argc; i++) {
+                if (strcmp(argv[i], "--budget") == 0) {
+                    const char *amount = i + 1 < argc ? argv[++i] : "";
+                    if (!budget_parse(amount, &budget)) {
+                        fprintf(stderr, "--budget '%s' is not an amount (expected e.g. "
+                                        "$5, 0.50, 50c or off)\n", amount);
+                        return 1;
+                    }
+                } else if (!task) {
+                    task = argv[i];
+                }
+            }
+            return cmd_flow_run(argv[3], argv[4], task, budget);
         }
         if (strcmp(argv[2], "diagram") == 0 && argc >= 4) {
             return cmd_flow_diagram(argv[3]);

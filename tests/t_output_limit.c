@@ -172,7 +172,7 @@ static void run(const char *reply, job_t *job) {
     char id[JOB_ID_LEN];
     g_reply = reply;
     memset(job, 0, sizeof(*job));
-    if (!job_start_flow("w", "t.flow", "t", id)) { ok("the job starts", 0); return; }
+    if (!job_start_flow("w", "t.flow", "t", 0, id)) { ok("the job starts", 0); return; }
     for (int i = 0; i < 500; i++) {
         if (job_get(id, job) && job->status != JOB_RUNNING) break;
         while (waitpid(-1, NULL, WNOHANG) > 0) {}

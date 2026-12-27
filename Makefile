@@ -19,6 +19,7 @@ SRC = \
 	src/core/workspace.c \
 	src/core/sandbox.c \
 	src/core/confine.c \
+	src/core/budget.c \
 	src/core/agent_run.c \
 	src/core/flow.c \
 	src/core/orchestrator.c \

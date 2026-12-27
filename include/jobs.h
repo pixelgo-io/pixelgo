@@ -60,10 +60,11 @@ int job_start_chat(const char *ws_name, const char *agent_id,
                    const char *message, char out_id[JOB_ID_LEN]);
 
 /*
- * Starts a graph job: fork + orchestrator in the child.
+ * Starts a graph job: fork + orchestrator in the child. `budget` is what the
+ * whole run may spend, or BUDGET_UNSET - see budget.h.
  */
 int job_start_flow(const char *ws_name, const char *flow_file,
-                   const char *task, char out_id[JOB_ID_LEN]);
+                   const char *task, long budget, char out_id[JOB_ID_LEN]);
 
 /* Reads a job's state from disk. Returns 1 if the job exists.
    If the child process has terminated but the file still says RUNNING (the child

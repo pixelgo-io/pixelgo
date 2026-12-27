@@ -148,7 +148,7 @@ static void test_the_result_of_a_run(void) {
     start("entry a\nnode a\nnode b\nedge a -> b\nedge b -> END\n");
     worker("a", 30, "A_LAST");
     worker("b", 30, "say \"B_LAST\"");
-    ok("the job starts", job_start_flow("w", "t.flow", "t", id));
+    ok("the job starts", job_start_flow("w", "t.flow", "t", 0, id));
     ok("and ends well", wait_job(id, &job) && job.status == JOB_DONE);
     cJSON *r = cJSON_Parse(job.result);
     cJSON *n = node_of(r, "a");
@@ -162,7 +162,7 @@ static void test_the_result_of_a_run(void) {
     start("entry a\nnode a\nnode b\nedge a -> b\nedge b -> END\n");
     worker("a", 900, "A_LAST");
     worker("b", 1, "B_LAST");
-    ok("a huge one", job_start_flow("w", "t.flow", "t", id) && wait_job(id, &job) && job.status == JOB_DONE);
+    ok("a huge one", job_start_flow("w", "t.flow", "t", 0, id) && wait_job(id, &job) && job.status == JOB_DONE);
     r = cJSON_Parse(job.result);
     n = node_of(r, "a");
     ok("is marked", n && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(n, "output_cut")));

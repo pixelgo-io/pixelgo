@@ -1,4 +1,5 @@
 #include "orchestrator.h"
+#include "budget.h"
 #include "handoff.h"
 #include "tools.h"
 #include "history.h"
@@ -250,15 +251,16 @@ static void report_costs(workspace_t *ws, const flow_graph_t *g) {
 
         char cost[24];
         usage_format_cost(u.cost_micro_usd, cost, sizeof(cost));
+        const char *stopped = agent_stopped_by_budget(a) ? "  STOPPED by a budget" : "";
         if (u.cache_write_tokens || u.cache_read_tokens) {
-            LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld cache_w=%-6ld cache_r=%-6ld %s",
+            LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld cache_w=%-6ld cache_r=%-6ld %s%s",
                   a->id, visits, provider_to_string(prov), model,
                   u.input_tokens, u.output_tokens,
-                  u.cache_write_tokens, u.cache_read_tokens, cost);
+                  u.cache_write_tokens, u.cache_read_tokens, cost, stopped);
         } else {
-            LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld %s",
+            LOG_I("  %-16s x%-2d %-10s %-22s in=%-7ld out=%-6ld %s%s",
                   a->id, visits, provider_to_string(prov), model,
-                  u.input_tokens, u.output_tokens, cost);
+                  u.input_tokens, u.output_tokens, cost, stopped);
         }
 
         total_cost_no_cache += usage_cost_micro(prov, model,
@@ -358,6 +360,19 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
 
     int reached_end = 0;
 
+    /* Agents that cannot run under a budget are found before anything is paid for
+       the others. */
+    for (int i = 0; i < g->node_count; i++) {
+        agent_t *a = workspace_find_agent(ws, g->nodes[i]);
+        char why[512];
+        if (!a || a->type != AGENT_TYPE_AI || budget_check(a, 0, why, sizeof(why)) >= 0) continue;
+        LOG_E("orch: '%s' cannot run: %s", a->id, why);
+        handoff_write_error(a->dir, why);
+        event_node_failed(a->id, why);
+        event_graph_failed("nothing was started");
+        return -1;
+    }
+
     for (int step = 0; step < ORCH_MAX_STEPS; step++) {
         /*
          * Do not open a new step into a shutdown. The agents of the step that
@@ -428,9 +443,20 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
         /* --- BARRIER: we wait for ALL the started nodes --- */
         long long step_start = now_ms();
         int failed = 0;
+        char stopped[MAX_STR] = "";   /* a node that a budget did not let go on */
 
         for (int i = 0; i < running_count; i++) {
-            if (agent_wait(running[i]) != 0) {
+            int ended = agent_wait(running[i]);
+            if (ended != 0 && agent_stopped_by_budget(running[i])) {
+                char why[512];
+                usage_t u = {0};
+                handoff_read_error(running[i]->dir, why, sizeof(why));
+                read_agent_usage(running[i], &u, NULL, 0, NULL, NULL);
+                int n = node_index(g, running[i]->id);
+                event_node_stopped(running[i]->id, why,
+                                   u.cost_micro_usd - (n >= 0 ? before[n].cost_micro_usd : 0));
+                snprintf(stopped, sizeof(stopped), "%s", running[i]->id);
+            } else if (ended != 0) {
                 LOG_E("orch: node '%s' failed (status=%d)",
                       running[i]->id, running[i]->status);
                 char why[512];
@@ -457,6 +483,16 @@ static int orchestrator_run_inner(workspace_t *ws, const flow_graph_t *g,
             LOG_E("orch: at least one node failed, stopping the graph");
             event_graph_failed("a node failed");
             return -1;
+        }
+        if (stopped[0]) {
+            /* What it has so far is not passed on: half a review reads like a
+               whole one. */
+            char why[MAX_STR + 64];
+            snprintf(why, sizeof(why), "a budget stopped '%s'", stopped);
+            LOG_W("orch: %s, stopping the graph", why);
+            event_graph_stopped(why);
+            report_costs(ws, g);
+            return RUN_STOPPED_BY_BUDGET;
         }
 
         completed_count = 0;
@@ -645,6 +681,7 @@ int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial
         agent_t *a = workspace_find_agent(ws, g->nodes[i]);
         if (!a) continue;
         usage_clear_dir(a->dir);
+        a->exit_code = 0;
         /* also of a node this run may not reach: its old answer is not a result */
         handoff_clear(a->dir);
     }

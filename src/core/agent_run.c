@@ -1,3 +1,5 @@
+#include "budget.h"
+#include "usage.h"
 #include "agent_run.h"
 #include "ai_loop.h"
 #include "shutdown.h"
@@ -104,6 +106,8 @@ int agent_start(agent_t *agent, const char *task) {
     fflush(stdout);
     fflush(stderr);
 
+    usage_load_prices();   /* here, before the child moves into the workspace */
+
     LOG_I("agent_start: starting '%s' (type=%s, dir=%s)", agent->id,
           agent->type == AGENT_TYPE_WORKER ? "worker" : "ai", agent->dir);
 
@@ -187,7 +191,7 @@ int agent_start(agent_t *agent, const char *task) {
             int rc = ai_loop_run_ex(agent, t, agent->run_id[0] ? 1 : 0);
             fflush(stdout);
             fflush(stderr);
-            _exit(rc == 0 ? 0 : 1);
+            _exit(rc == 0 ? 0 : rc == RUN_STOPPED_BY_BUDGET ? BUDGET_EXIT_CODE : 1);
         }
     }
 
@@ -202,6 +206,10 @@ int agent_start(agent_t *agent, const char *task) {
     live_add(pid);
     shutdown_register_sink(stop_live_agents);
     return 0;
+}
+
+int agent_stopped_by_budget(const agent_t *agent) {
+    return agent->type == AGENT_TYPE_AI && agent->exit_code == BUDGET_EXIT_CODE;
 }
 
 /* Sends a signal to the agent's whole process group. */
@@ -315,7 +323,8 @@ int agent_wait(agent_t *agent) {
             agent->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
             agent->status = ok ? AGENT_STOPPED : AGENT_FAILED;
             LOG_I("agent_wait: '%s' finished, exit=%d status=%s",
-                  agent->id, agent->exit_code, ok ? "OK" : "FAILED");
+                  agent->id, agent->exit_code,
+                  ok ? "OK" : agent_stopped_by_budget(agent) ? "STOPPED by a budget" : "FAILED");
             agent_forget(agent);
             return ok ? 0 : -1;
         }
@@ -390,6 +399,9 @@ int agent_run_supervised(agent_t *agent, const char *task, int max_restarts) {
         if (agent_start(agent, task) != 0) return -1;
         int rc = agent_wait(agent);
         if (rc == 0) return 0; /* success */
+
+        /* Started again it would spend the same amount once more. */
+        if (agent_stopped_by_budget(agent)) return -1;
 
         /* Nor do we restart into a shutdown: the failure we just saw IS the
            shutdown, and restarting would fork an agent for the drain to kill. */

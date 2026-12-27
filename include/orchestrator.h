@@ -18,7 +18,9 @@
      3. picks the next node with flow_next (applies conditional edges)
      4. writes the current output as the next node's input (_input.txt)
    It stops at END, at a dead end, on agent error, or at ORCH_MAX_STEPS.
-   Returns 0 if it reached END cleanly, -1 otherwise. */
+   Returns 0 if it reached END cleanly, RUN_STOPPED_BY_BUDGET (budget.h) if a
+   budget stopped it, -1 otherwise. A budget for the whole run is the caller's to
+   start, with budget_run_begin(). */
 int orchestrator_run(workspace_t *ws, const flow_graph_t *g, const char *initial_task);
 
 /* Written above a message that comes, directly or through other nodes, from an
