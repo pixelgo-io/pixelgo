@@ -94,6 +94,7 @@ a client must not rely on it until its status changes.
 | POST | `/api/flow/diagram` | `application/json; charset=utf-8` | 16384 | implemented |
 | POST | `/api/flow/graph` | `application/json; charset=utf-8` | 32768 | implemented |
 | POST | `/api/flow/run` | `application/json; charset=utf-8` | 4096 | implemented |
+| GET | `/api/jobs` | `application/json; charset=utf-8` | 131072 | implemented |
 | GET | `/api/jobs/{id}` | `application/json; charset=utf-8` | 264192 | implemented |
 | GET | `/api/jobs/{id}/events` | `application/json; charset=utf-8` | 131072 | implemented |
 | GET | `/api/jobs/{id}/data-edit-source` | `text/plain; charset=utf-8` | 4194304 | implemented |
@@ -442,6 +443,34 @@ Runs a graph in a workspace, as a background job.
   the workspace. `404` — no such workspace. `500` — the job could not be
   started.
 
+### `GET /api/jobs`
+
+What ran and how it ended, without knowing any id: the jobs on disk, newest
+first, and a summary. Jobs are the runs started through this API (so also from
+the page), not those started with `pixelgo flow run`. A record is kept for 14
+days.
+
+- Query, all optional: `since` (unix time in seconds) leaves out what started
+  earlier; `kind` (`chat` or `flow`); `limit` (1 to 100, default 50) and
+  `before` (the `next` of the previous page) for the pages.
+- `200` — `{"jobs": [object], "next": string, "summary": object}`.
+  - A job: `id`, `kind`, `status`, `reason`, `error`, `ws`, `name` (the graph, or
+    the agent of a chat), `task` (the beginning of what was asked; all strings),
+    `started_ms` and `ended_ms` (unix time in milliseconds; 0 while it runs) and
+    `cost_micro_usd` (numbers; 0 while it runs).
+  - `status` is `running`, `done`, `stopped` or `failed`. **Stopped** means a
+    limit was reached or the server was stopped: the job did what it was told.
+    **Failed** means something went wrong.
+  - `reason` is one word for a program: `budget`, `iterations`, `steps`, `time` or
+    `shutdown` when stopped; `output_limit` or `error` when failed; otherwise `""`.
+    `error` says the same to a person, with the agent and the numbers.
+  - `next` is `""` on the last page. A page can have fewer jobs than `limit`,
+    because it ends before the answer would exceed its maximum.
+  - `summary`: `running`, `done`, `stopped`, `failed` (how many) and
+    `total_cost_micro_usd` (numbers). It covers every job that matches `since` and
+    `kind`, not only this page.
+- `400` — an invalid parameter.
+
 ### `GET /api/jobs/{id}`
 
 A job's state.
@@ -455,8 +484,10 @@ A job's state.
   `total_cost_micro_usd`, `total_cost_no_cache_micro_usd` (numbers). When
   `failed`: `"error": string`; a `flow` job then has the same `outputs` and
   totals, for what ran until the failure, and an entry has `"error": string`
-  when its agent said why it has no answer. If a budget ended the run, the job
-  and the entry of the agent that was stopped also have `"stopped": true`. `output` is the node's whole text. If the texts
+  when its agent said why it has no answer. It also has `"reason": string`, as in
+  `GET /api/jobs`. A job that was stopped rather than failed has the status
+  `failed` here, so a client that waits for the end does not miss it, and
+  `"stopped": true`; so has the entry of the agent that was stopped. `output` is the node's whole text. If the texts
   of all nodes together do not fit in the response, the longest are shortened;
   `output_cut` is then `true` and `output_bytes` is the size of the whole.
 - `400` — invalid id. `404` — no such job.

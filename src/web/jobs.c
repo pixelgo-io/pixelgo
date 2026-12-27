@@ -2,7 +2,7 @@
 #include "agent_run.h"
 #include "budget.h"
 #include "handoff.h"
-#include "usage.h"
+#include "outcome.h"
 #include "workspace.h"
 #include "ai_loop.h"
 #include "flow.h"
@@ -24,6 +24,7 @@
 #include <signal.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 
 #define BASE_DIR "workspaces"
@@ -48,6 +49,12 @@ static void generate_id(char out[JOB_ID_LEN]) {
              (unsigned long)time(NULL), (unsigned)getpid(), (unsigned)(counter++));
 }
 
+static long long unix_ms(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
 /* Writes the job's state to disk (atomic: write temp + rename, so the parent does
    not read a half-written file). */
 static int job_write(const job_t *job) {
@@ -58,8 +65,17 @@ static int job_write(const job_t *job) {
         job->status == JOB_DONE    ? "done" : "failed");
     cJSON_AddNumberToObject(o, "pid", job->pid);
     cJSON_AddStringToObject(o, "kind", job->kind);
-    cJSON_AddStringToObject(o, "result", job->result);
+    const job_info_t *in = &job->info;
+    cJSON_AddNumberToObject(o, "outcome", in->outcome);
+    cJSON_AddNumberToObject(o, "started_ms", (double)in->started_ms);
+    cJSON_AddNumberToObject(o, "ended_ms", (double)in->ended_ms);
+    cJSON_AddNumberToObject(o, "cost_micro_usd", (double)in->cost_micro_usd);
+    cJSON_AddStringToObject(o, "ws", in->ws);
+    cJSON_AddStringToObject(o, "name", in->name);
+    cJSON_AddStringToObject(o, "task", in->task);
     cJSON_AddStringToObject(o, "error", job->error);
+    /* Last, because it is large: read_info() stops here. */
+    cJSON_AddStringToObject(o, "result", job->result);
 
     char *text = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
@@ -186,6 +202,104 @@ int jobs_list_running(pid_t *out, int max) {
     return found;
 }
 
+static job_status_t status_of(const cJSON *o) {
+    char status[16] = "";
+    json_get_string(o, "status", status, sizeof(status));
+    return strcmp(status, "done") == 0   ? JOB_DONE :
+           strcmp(status, "failed") == 0 ? JOB_FAILED : JOB_RUNNING;
+}
+
+static double number_of(const cJSON *o, const char *key) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : 0;
+}
+
+/* The fields of a job's file that are not its answer. */
+static void info_of(const cJSON *o, job_info_t *in) {
+    memset(in, 0, sizeof(*in));
+    json_get_string(o, "id", in->id, sizeof(in->id));
+    json_get_string(o, "kind", in->kind, sizeof(in->kind));
+    in->status = status_of(o);
+    in->pid = (pid_t)number_of(o, "pid");
+    in->outcome = (int)number_of(o, "outcome");
+    /* written by a version that did not know how it ended */
+    if (in->status == JOB_FAILED && in->outcome == RUN_OK) in->outcome = RUN_FAILED;
+    in->started_ms = (long long)number_of(o, "started_ms");
+    in->ended_ms = (long long)number_of(o, "ended_ms");
+    in->cost_micro_usd = (long)number_of(o, "cost_micro_usd");
+    json_get_string(o, "ws", in->ws, sizeof(in->ws));
+    json_get_string(o, "name", in->name, sizeof(in->name));
+    json_get_string(o, "task", in->task, sizeof(in->task));
+    json_get_string(o, "error", in->error, sizeof(in->error));
+}
+
+/* Reads those fields without the answer, which may be a hundred times larger. */
+static int read_info(const char *path, job_info_t *in) {
+    char *head = handoff_read(path, 16 * 1024, NULL);
+    if (!head) return 0;
+    /* A quote inside a value is always escaped, so this is the key itself. */
+    char *result = strstr(head, ",\"result\":\"");
+    if (result) { result[0] = '}'; result[1] = 0; }
+    cJSON *o = cJSON_Parse(head);
+    free(head);
+    if (!o) return 0;
+
+    info_of(o, in);
+    cJSON_Delete(o);
+
+    if (!in->started_ms) {
+        struct stat st;
+        if (stat(path, &st) == 0) in->started_ms = (long long)st.st_mtime * 1000;
+    }
+    return in->id[0] != 0;
+}
+
+/* Newest first; the id decides between two of the same millisecond. */
+static int newest_first(const void *x, const void *y) {
+    const job_info_t *a = x, *b = y;
+    if (a->started_ms != b->started_ms) return a->started_ms < b->started_ms ? 1 : -1;
+    return strcmp(b->id, a->id);
+}
+
+job_info_t *jobs_list(int *count) {
+    *count = 0;
+    if (!jobs_init()) return NULL;
+    DIR *d = opendir(g_jobs_dir);
+    if (!d) return NULL;
+
+    job_info_t *list = NULL;
+    int n = 0, room = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const char *dot = strrchr(e->d_name, '.');
+        if (e->d_name[0] == '.' || !dot || strcmp(dot, ".json") != 0) continue;
+
+        if (n == room) {
+            int more = room ? room * 2 : 64;
+            job_info_t *bigger = realloc(list, (size_t)more * sizeof(*list));
+            if (!bigger) { LOG_E("jobs: out of memory listing the jobs"); break; }
+            list = bigger;
+            room = more;
+        }
+        char path[MAX_PATH_LEN + 300];
+        snprintf(path, sizeof(path), "%s/%s", g_jobs_dir, e->d_name);
+        if (!read_info(path, &list[n])) continue;
+
+        if (list[n].status == JOB_RUNNING && list[n].pid > 0 &&
+            kill(list[n].pid, 0) != 0 && errno == ESRCH) {
+            job_t *dead = malloc(sizeof(*dead));   /* job_get() writes down that it died */
+            if (dead && job_get(list[n].id, dead)) read_info(path, &list[n]);
+            free(dead);
+        }
+        n++;
+    }
+    closedir(d);
+    if (n == 0) { free(list); return NULL; }
+    qsort(list, (size_t)n, sizeof(*list), newest_first);
+    *count = n;
+    return list;
+}
+
 int job_get(const char *id, job_t *out) {
     /* safe id: no '/' or '..' (would read files outside jobs/) */
     if (!id || !id[0] || strchr(id, '/') || strstr(id, "..")) return 0;
@@ -209,13 +323,9 @@ int job_get(const char *id, job_t *out) {
     json_get_string(o, "result", out->result, sizeof(out->result));
     json_get_string(o, "error", out->error, sizeof(out->error));
 
-    char status[16];
-    json_get_string(o, "status", status, sizeof(status));
-    out->status = strcmp(status, "done") == 0   ? JOB_DONE :
-                  strcmp(status, "failed") == 0 ? JOB_FAILED : JOB_RUNNING;
-
-    cJSON *pid = cJSON_GetObjectItemCaseSensitive(o, "pid");
-    out->pid = cJSON_IsNumber(pid) ? (pid_t)pid->valuedouble : 0;
+    info_of(o, &out->info);
+    out->status = out->info.status;
+    out->pid = out->info.pid;
     cJSON_Delete(o);
 
     /*
@@ -226,6 +336,8 @@ int job_get(const char *id, job_t *out) {
     if (out->status == JOB_RUNNING && out->pid > 0) {
         if (kill(out->pid, 0) != 0 && errno == ESRCH) {
             out->status = JOB_FAILED;
+            out->info.outcome = RUN_FAILED;
+            out->info.ended_ms = unix_ms();
             snprintf(out->error, sizeof(out->error),
                      "the job process terminated unexpectedly (crash?)");
             job_write(out);   /* persist the outcome */
@@ -240,14 +352,25 @@ int job_get(const char *id, job_t *out) {
 /* The common part: creates the job, marks it RUNNING, forks.
    Returns: 0 in the CHILD (which must do the work), 1 in the PARENT (success),
    -1 on error. */
-static int job_fork(const char *kind, job_t *job, char out_id[JOB_ID_LEN]) {
+static int job_fork(const char *kind, const char *ws, const char *name, const char *task,
+                    job_t *job, char out_id[JOB_ID_LEN]) {
     if (!jobs_init()) return -1;
+    jobs_cleanup(JOBS_KEEP_SECONDS);
 
     memset(job, 0, sizeof(*job));
     generate_id(job->id);
     snprintf(job->kind, sizeof(job->kind), "%s", kind);
     job->status = JOB_RUNNING;
     job->pid = 0;
+    job->info.started_ms = unix_ms();
+    snprintf(job->info.ws, sizeof(job->info.ws), "%s", ws);
+    snprintf(job->info.name, sizeof(job->info.name), "%s", name);
+    char *start = strndup(task ? task : "", sizeof(job->info.task));
+    if (start) {
+        handoff_cut(start, sizeof(job->info.task) - 1);   /* not inside a character */
+        snprintf(job->info.task, sizeof(job->info.task), "%s", start);
+        free(start);
+    }
 
     /* we write the initial state BEFORE the fork, so it exists as soon as the
        parent returns the id to the client */
@@ -283,21 +406,25 @@ static int job_fork(const char *kind, job_t *job, char out_id[JOB_ID_LEN]) {
          */
         shutdown_install_handlers(0);
 
+        /* The child writes its own pid. When the parent did, a job that was over
+           quickly had its result overwritten with "running". */
         job->pid = getpid();
+        job_write(job);
         return 0;
     }
 
-    /* --- PARENT: we record the pid and return immediately --- */
-    job->pid = pid;
-    job_write(job);
+    /* --- PARENT: we return immediately --- */
     snprintf(out_id, JOB_ID_LEN, "%s", job->id);
     LOG_I("jobs: started job %s (%s), pid=%d", job->id, kind, (int)pid);
     return 1;
 }
 
 /* The child finishes the job: writes the result and exits. Does NOT return. */
-static void job_finish_child(job_t *job, int ok, const char *result, const char *err) {
+static void job_finish_child(job_t *job, int outcome, const char *result, const char *err) {
+    int ok = outcome == RUN_OK;
     job->status = ok ? JOB_DONE : JOB_FAILED;
+    job->info.outcome = outcome;
+    job->info.ended_ms = unix_ms();
     if (result) snprintf(job->result, sizeof(job->result), "%s", result);
     if (err)    snprintf(job->error, sizeof(job->error), "%s", err);
     job_write(job);
@@ -310,7 +437,7 @@ static void job_finish_child(job_t *job, int ok, const char *result, const char 
 int job_start_chat(const char *ws_name, const char *agent_id,
                    const char *message, char out_id[JOB_ID_LEN]) {
     job_t job;
-    int r = job_fork("chat", &job, out_id);
+    int r = job_fork("chat", ws_name, agent_id, message, &job, out_id);
     if (r < 0) return 0;
     if (r == 1) return 1;   /* parent: done */
 
@@ -321,13 +448,13 @@ int job_start_chat(const char *ws_name, const char *agent_id,
 
     workspace_t ws;
     if (!workspace_load(&ws, ws_path))
-        job_finish_child(&job, 0, "", "no such workspace");
+        job_finish_child(&job, RUN_FAILED, "", "no such workspace");
 
     agent_t *agent = workspace_find_agent(&ws, agent_id);
     if (!agent)
-        job_finish_child(&job, 0, "", "no such agent");
+        job_finish_child(&job, RUN_FAILED, "", "no such agent");
     if (agent->type != AGENT_TYPE_AI)
-        job_finish_child(&job, 0, "", "chat requires an AI agent");
+        job_finish_child(&job, RUN_FAILED, "", "chat requires an AI agent");
 
     /* Sandbox: we enter the agent's directory, exactly as in the CLI (agent_start).
        We make the path ABSOLUTE first, so the tools' sandbox and history work
@@ -346,7 +473,7 @@ int job_start_chat(const char *ws_name, const char *agent_id,
 
     usage_load_prices();   /* before we move away from pricing.conf */
     if (chdir(workdir) != 0)
-        job_finish_child(&job, 0, "", "cannot enter the working directory");
+        job_finish_child(&job, RUN_FAILED, "", "cannot enter the working directory");
 
     /* We are in the agent's sandbox, so the relative paths in ai_loop
        (_history.json, _output.txt) work correctly. The job state is written via
@@ -362,10 +489,14 @@ int job_start_chat(const char *ws_name, const char *agent_id,
     static char reply[JOB_RESULT_MAX / 2];
     int rc = ai_loop_run_capture(agent, message, 1, reply, sizeof(reply));
 
+    usage_t used = {0};
+    if (usage_read_dir(agent->dir, &used, NULL, 0, NULL, NULL))
+        job.info.cost_micro_usd = used.cost_micro_usd;
+
     if (rc == 0)
-        job_finish_child(&job, 1, reply, "");
+        job_finish_child(&job, RUN_OK, reply, "");
     else
-        job_finish_child(&job, 0, "", reply[0] ? reply :
+        job_finish_child(&job, rc, "", reply[0] ? reply :
             "the model call failed (check the API key and the log)");
 
     _exit(1);   /* not reached */
@@ -374,7 +505,7 @@ int job_start_chat(const char *ws_name, const char *agent_id,
 int job_start_flow(const char *ws_name, const char *flow_file,
                    const char *task, long budget, char out_id[JOB_ID_LEN]) {
     job_t job;
-    int r = job_fork("flow", &job, out_id);
+    int r = job_fork("flow", ws_name, flow_file, task, &job, out_id);
     if (r < 0) return 0;
     if (r == 1) return 1;
 
@@ -385,13 +516,13 @@ int job_start_flow(const char *ws_name, const char *flow_file,
 
     workspace_t ws;
     if (!workspace_load(&ws, ws_path))
-        job_finish_child(&job, 0, "", "no such workspace");
+        job_finish_child(&job, RUN_FAILED, "", "no such workspace");
 
     flow_graph_t g;
     if (!flow_load(&g, flow_file))
-        job_finish_child(&job, 0, "", "could not load the graph");
+        job_finish_child(&job, RUN_FAILED, "", "could not load the graph");
     if (!flow_validate(&g, &ws))
-        job_finish_child(&job, 0, "", "the graph does not match the workspace");
+        job_finish_child(&job, RUN_FAILED, "", "the graph does not match the workspace");
 
     /* We open the event journal: the orchestrator will write to it as it runs, and
        the frontend reads it to animate the graph in real time. */
@@ -408,14 +539,12 @@ int job_start_flow(const char *ws_name, const char *flow_file,
         setenv("PIXELGO_EVENTS_FILE", evpath, 1);
 
     if (!budget_run_begin(budget_for_run(budget)))
-        job_finish_child(&job, 0, "", "the budget of the run cannot be kept "
+        job_finish_child(&job, RUN_FAILED, "", "the budget of the run cannot be kept "
                          "(is PIXELGO_RUN_BUDGET an amount, like 0.50?)");
     int rc = orchestrator_run(&ws, &g, (task && task[0]) ? task : NULL);
     budget_run_end();
 
     events_close();
-
-    char failure[sizeof(job.error)] = "";   /* the first node that said why */
 
     /* we collect the output AND the cost of each node */
     cJSON *outputs = cJSON_CreateArray();
@@ -442,8 +571,7 @@ int job_start_flow(const char *ws_name, const char *flow_file,
         handoff_read_error(a->dir, why, sizeof(why));
         if (why[0]) {
             cJSON_AddStringToObject(no, "error", why);
-            if (agent_stopped_by_budget(a)) cJSON_AddTrueToObject(no, "stopped");
-            if (!failure[0]) snprintf(failure, sizeof(failure), "%.100s: %.390s", a->id, why);
+            if (run_stopped(agent_outcome(a))) cJSON_AddTrueToObject(no, "stopped");
         }
 
         /* what the node cost: every visit made to it in this run */
@@ -489,7 +617,6 @@ int job_start_flow(const char *ws_name, const char *flow_file,
     /* We package the outputs AND the total cost. */
     cJSON *wrapper = cJSON_CreateObject();
     cJSON_AddItemToObject(wrapper, "nodes", outputs);
-    if (rc == RUN_STOPPED_BY_BUDGET) cJSON_AddTrueToObject(wrapper, "stopped");
     cJSON_AddNumberToObject(wrapper, "total_input_tokens", (double)total_in);
     cJSON_AddNumberToObject(wrapper, "total_output_tokens", (double)total_out);
     cJSON_AddNumberToObject(wrapper, "total_cache_write_tokens", (double)total_cache_write);
@@ -518,8 +645,11 @@ int job_start_flow(const char *ws_name, const char *flow_file,
     if (!fits) snprintf(result, sizeof(result), "{}");
     cJSON_Delete(wrapper);
 
-    job_finish_child(&job, rc == 0, result,
-                     rc == 0 ? "" : failure[0] ? failure : "the graph failed (see the log)");
+    job.info.cost_micro_usd = total_cost;
+    char why[sizeof(job.error)];
+    snprintf(why, sizeof(why), "%.500s", orchestrator_why());
+    job_finish_child(&job, rc, result,
+                     rc == 0 ? "" : why[0] ? why : "the graph failed (see the log)");
     _exit(1);
 }
 

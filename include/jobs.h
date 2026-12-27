@@ -40,11 +40,35 @@ typedef enum {
     JOB_FAILED
 } job_status_t;
 
+/*
+ * How long a job's record is kept. A hundred runs a night are a few files each,
+ * so they have to go at some point; two weeks is longer than anybody is away.
+ * What is older is deleted when the server starts and whenever a job starts.
+ */
+#define JOBS_KEEP_SECONDS (14 * 24 * 3600)
+
+/* What there is to know about a job without reading its answer. */
 typedef struct {
     char id[JOB_ID_LEN];
     job_status_t status;
     pid_t pid;                    /* the child process running the job  */
     char kind[16];                /* "chat" | "flow"                    */
+    int outcome;                  /* how it ended, as in outcome.h      */
+    long long started_ms;         /* unix time in milliseconds          */
+    long long ended_ms;           /* 0 while it runs                    */
+    long cost_micro_usd;
+    char ws[MAX_STR];
+    char name[MAX_STR];           /* the graph, or the agent of a chat  */
+    char task[160];               /* the beginning of what was asked    */
+    char error[512];              /* why it did not finish              */
+} job_info_t;
+
+typedef struct {
+    char id[JOB_ID_LEN];
+    job_status_t status;
+    pid_t pid;
+    char kind[16];
+    job_info_t info;              /* the rest of what is in job_info_t  */
     char result[JOB_RESULT_MAX];  /* the agent's response / the output  */
     char error[512];
 } job_t;
@@ -70,6 +94,13 @@ int job_start_flow(const char *ws_name, const char *flow_file,
    If the child process has terminated but the file still says RUNNING (the child
    died abruptly), marks the job as FAILED. */
 int job_get(const char *id, job_t *out);
+
+/*
+ * Every job on disk, newest first. Returns an allocated array (free() it) and
+ * its length in `count`; NULL when there are none. A job whose process has died
+ * is reported as failed, like job_get() does.
+ */
+job_info_t *jobs_list(int *count);
 
 /* Deletes old jobs (cleanup). Returns how many it deleted. */
 int jobs_cleanup(int max_age_seconds);

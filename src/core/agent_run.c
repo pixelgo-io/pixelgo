@@ -191,7 +191,7 @@ int agent_start(agent_t *agent, const char *task) {
             int rc = ai_loop_run_ex(agent, t, agent->run_id[0] ? 1 : 0);
             fflush(stdout);
             fflush(stderr);
-            _exit(rc == 0 ? 0 : rc == RUN_STOPPED_BY_BUDGET ? BUDGET_EXIT_CODE : 1);
+            _exit(run_exit_code(rc));
         }
     }
 
@@ -208,8 +208,11 @@ int agent_start(agent_t *agent, const char *task) {
     return 0;
 }
 
-int agent_stopped_by_budget(const agent_t *agent) {
-    return agent->type == AGENT_TYPE_AI && agent->exit_code == BUDGET_EXIT_CODE;
+int agent_outcome(const agent_t *agent) {
+    if (agent->status == AGENT_TIMEOUT) return RUN_STOPPED_BY_TIME;
+    /* The codes are ours. A command that exits with one of them just failed. */
+    if (agent->type == AGENT_TYPE_AI) return run_from_exit_code(agent->exit_code);
+    return agent->exit_code == 0 ? RUN_OK : RUN_FAILED;
 }
 
 /* Sends a signal to the agent's whole process group. */
@@ -324,7 +327,7 @@ int agent_wait(agent_t *agent) {
             agent->status = ok ? AGENT_STOPPED : AGENT_FAILED;
             LOG_I("agent_wait: '%s' finished, exit=%d status=%s",
                   agent->id, agent->exit_code,
-                  ok ? "OK" : agent_stopped_by_budget(agent) ? "STOPPED by a budget" : "FAILED");
+                  ok ? "OK" : run_stopped(agent_outcome(agent)) ? "STOPPED" : "FAILED");
             agent_forget(agent);
             return ok ? 0 : -1;
         }
@@ -400,8 +403,8 @@ int agent_run_supervised(agent_t *agent, const char *task, int max_restarts) {
         int rc = agent_wait(agent);
         if (rc == 0) return 0; /* success */
 
-        /* Started again it would spend the same amount once more. */
-        if (agent_stopped_by_budget(agent)) return -1;
+        /* Started again it would spend the same once more, up to the same limit. */
+        if (run_stopped(agent_outcome(agent)) && agent->status != AGENT_TIMEOUT) return -1;
 
         /* Nor do we restart into a shutdown: the failure we just saw IS the
            shutdown, and restarting would fork an agent for the drain to kill. */

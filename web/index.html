@@ -138,6 +138,7 @@
   }
   .toast.show { opacity: 1; }
   .toast.err { border-color: var(--danger); color: var(--danger); }
+  .toast.stop { border-color: var(--stopped); color: var(--stopped); }
   .toast.ok { border-color: var(--accent2); color: var(--accent2); }
 
   .badge {
@@ -232,6 +233,22 @@
      under the command that produced it rather than as separate events */
   .lg.out  .what  { color: var(--muted); opacity: .75; padding-left: 10px;
                     border-left: 2px solid var(--border); }
+
+  /* --- the list of runs --- */
+  .run { border-bottom: 1px solid var(--border); padding: 10px 2px; }
+  .run:last-child { border-bottom: 0; }
+  .run-head { display: flex; gap: 12px; align-items: baseline; cursor: pointer; }
+  .run-head .when { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+  .run-head .st { width: 62px; flex: none; font-size: 12px; font-weight: 600; }
+  .run-head .what { flex: 1; min-width: 0; }
+  .run-head .task { color: var(--muted); font-size: 12px; overflow: hidden;
+                    text-overflow: ellipsis; white-space: nowrap; }
+  .run-head .numbers { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+  .run .why { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+  .run-body { margin: 10px 0 4px; }
+  .st-done { color: var(--accent2); }     .st-running { color: var(--accent); }
+  .st-stopped { color: var(--stopped); }  .st-failed { color: var(--danger); }
+
   .spin { display: inline-block; animation: sp 1s linear infinite; }
 
   /* --- shown when this page has no valid access code --- */
@@ -307,6 +324,7 @@
     <div class="tab active" data-view="chat">Chat</div>
     <div class="tab" data-view="agents">Agents</div>
     <div class="tab" data-view="flows">Graphs</div>
+    <div class="tab" data-view="runs">Runs</div>
   </div>
 </header>
 
@@ -542,6 +560,38 @@
       </div>
     </div>
   </div>
+
+  <!-- RUNS: what happened while you were away -->
+  <div class="view" id="view-runs">
+    <div class="side">
+      <h3>Started in</h3>
+      <select id="rn-since">
+        <option value="86400">the last 24 hours</option>
+        <option value="604800">the last 7 days</option>
+        <option value="0">all that is kept (14 days)</option>
+      </select>
+      <h3>What</h3>
+      <select id="rn-kind">
+        <option value="">graphs and chats</option>
+        <option value="flow">graphs only</option>
+        <option value="chat">chats only</option>
+      </select>
+      <button id="rn-refresh" style="margin-top:12px;">Refresh</button>
+    </div>
+    <div class="pane">
+      <div class="card">
+        <h2>Summary</h2>
+        <div id="rn-summary"></div>
+      </div>
+      <div class="card">
+        <h2>Runs</h2>
+        <div id="rn-list"></div>
+        <button class="ghost" id="rn-more" style="display:none; margin-top:12px;">Show more</button>
+        <div class="hint"><b>stopped</b> = it reached a limit you set, or pixelgo was stopped.
+          <b>failed</b> = something went wrong. Click a run to see what its agents wrote.</div>
+      </div>
+    </div>
+  </div>
 </main>
 
 <div class="toast" id="toast"></div>
@@ -611,6 +661,14 @@ function toast(msg, kind) {
   setTimeout(() => t.className = 'toast', 2600);
 }
 
+/* Says in a popup how a job ended that did not finish, and returns the color for
+   it: a run that was stopped by a limit did not go wrong. */
+function ended(e) {
+  const stopped = e.job && e.job.stopped;
+  toast(e.message, stopped ? 'stop' : 'err');
+  return stopped ? '--stopped' : '--danger';
+}
+
 /* ---------- the access code ----------
    It arrives in the link pixelgo gives when it starts, after the '#', which a
    browser never sends to a server. It moves from there to this page's own
@@ -655,6 +713,7 @@ $$('.tab').forEach(t => t.onclick = () => {
   t.classList.add('active');
   $('#view-' + t.dataset.view).classList.add('active');
   if (t.dataset.view === 'agents') loadAgentList();
+  if (t.dataset.view === 'runs') loadRuns();
 });
 
 /* ---------- workspaces ---------- */
@@ -842,8 +901,7 @@ async function send() {
   } catch (e) {
     const p = $('#pending');
     if (p) p.querySelector('.text').innerHTML =
-      `<span style="color:var(--danger)">${esc(e.message)}</span>`;
-    toast(e.message, 'err');
+      `<span style="color:var(${ended(e)})">${esc(e.message)}</span>`;
   } finally {
     state.busy = false;
     $('#send').disabled = false;
@@ -1636,8 +1694,7 @@ $('#run-flow').onclick = async () => {
     $('#flow-result').style.display = '';
     toast('Graph finished', 'ok');
   } catch (e) {
-    toast(e.message, 'err');
-    const color = e.job && e.job.stopped ? '--stopped' : '--danger';
+    const color = ended(e);
     $('#flow-outputs').innerHTML = `<div class="hint" style="color:var(${color})">${esc(e.message)}</div>`
       + (e.job && (e.job.outputs || []).length ? flowResultHtml(e.job) : '');
     $('#flow-result').style.display = '';
@@ -1652,6 +1709,78 @@ $('#diagram-toggle').onclick = () => {
   const open = b.style.display !== 'none';
   b.style.display = open ? 'none' : '';
   $('#diagram-arrow').textContent = open ? '▸' : '▾';
+};
+
+/* ---------- runs ---------- */
+let runsNext = '';
+
+/* One run of the list. The class of the status comes from this table and never
+   from the text the server sent. */
+const RUN_STATUS = { running: 'st-running', done: 'st-done', stopped: 'st-stopped', failed: 'st-failed' };
+
+function runDuration(ms) {
+  const s = Math.max(0, Math.round(num(ms) / 1000));
+  return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's'
+       : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm';
+}
+
+function runHtml(j) {
+  const cls = RUN_STATUS[j.status] || 'st-failed';
+  const end = num(j.ended_ms), start = num(j.started_ms);
+  const numbers = (end ? runDuration(end - start) + ' · ' : '') + (j.status === 'running' ? '' : usd(j.cost_micro_usd));
+  return `<div class="run" data-job="${esc(j.id)}">
+    <div class="run-head">
+      <span class="when">${esc(new Date(start).toLocaleString([], {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'}))}</span>
+      <span class="st ${cls}">${esc(j.status)}</span>
+      <div class="what">${esc(j.name || j.kind)}${j.ws ? ` <span class="badge">${esc(j.ws)}</span>` : ''}
+        <div class="task">${esc(j.task)}</div>
+        ${j.error ? `<div class="why ${cls}">${esc(j.error)}</div>` : ''}
+      </div>
+      <span class="numbers">${esc(numbers)}</span>
+    </div>
+    <div class="run-body" style="display:none;"></div>
+  </div>`;
+}
+
+async function loadRuns(more) {
+  const since = num($('#rn-since').value);
+  const q = new URLSearchParams({limit: 50});
+  if (since) q.set('since', Math.floor(Date.now() / 1000) - since);
+  if ($('#rn-kind').value) q.set('kind', $('#rn-kind').value);
+  if (more && runsNext) q.set('before', runsNext);
+  try {
+    const r = await api('/api/jobs?' + q);
+    const s = r.summary || {};
+    const box = (label, value, cls) =>
+      `<div class="cost-box"><div class="label">${label}</div><div class="value ${cls || ''}">${value}</div></div>`;
+    $('#rn-summary').innerHTML = `<div class="cost-summary">
+      ${box('Done', num(s.done), 'st-done')}${box('Stopped', num(s.stopped), 'st-stopped')}
+      ${box('Failed', num(s.failed), 'st-failed')}${box('Running', num(s.running), 'st-running')}
+      ${box('Cost', usd(s.total_cost_micro_usd))}</div>`;
+    const html = (r.jobs || []).map(runHtml).join('');
+    if (more) $('#rn-list').insertAdjacentHTML('beforeend', html);
+    else $('#rn-list').innerHTML = html || '<div class="hint">Nothing ran in this time.</div>';
+    runsNext = r.next || '';
+    $('#rn-more').style.display = runsNext ? '' : 'none';
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+$('#rn-since').onchange = $('#rn-kind').onchange = $('#rn-refresh').onclick = () => loadRuns();
+$('#rn-more').onclick = () => loadRuns(true);
+
+$('#rn-list').onclick = async e => {
+  const head = e.target.closest('.run-head');
+  if (!head) return;
+  const run = head.parentElement, body = run.querySelector('.run-body');
+  if (body.style.display !== 'none') { body.style.display = 'none'; return; }
+  body.style.display = '';
+  body.innerHTML = '<div class="hint">loading...</div>';
+  try {
+    const j = await api('/api/jobs/' + encodeURIComponent(run.dataset.job));
+    body.innerHTML = j.kind === 'flow' && (j.outputs || []).length ? flowResultHtml(j)
+      : j.reply ? `<pre>${esc(j.reply)}</pre>`
+      : `<div class="hint">${j.status === 'running' ? 'Still running.' : 'It wrote nothing.'}</div>`;
+  } catch (err) { body.innerHTML = `<div class="hint">${esc(err.message)}</div>`; }
 };
 
 /* ---------- init ---------- */

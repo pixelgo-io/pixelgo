@@ -2,6 +2,7 @@
 #define BUDGET_H
 
 #include "agent.h"
+#include "outcome.h"
 #include <stddef.h>
 
 /*
@@ -22,11 +23,6 @@
 #define BUDGET_UNSET  0L    /* not given: the environment decides            */
 #define BUDGET_OFF  (-1L)   /* "off": no limit, whatever the environment says */
 #define BUDGET_BAD  (-2L)   /* given, but unreadable: nothing may be spent    */
-
-/* What ai_loop_run*() and orchestrator_run() return for a run that a budget
-   stopped, and what such an agent's process exits with. */
-#define RUN_STOPPED_BY_BUDGET (-2)
-#define BUDGET_EXIT_CODE      3
 
 /*
  * Reads an amount the way a person writes it: "$5", "5", "0.50", "0,50", "50c".

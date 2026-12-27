@@ -483,6 +483,16 @@ static void test_conformance(void) {
     res_free(&r);
 
     section("jobs");
+    r = call("GET", "/api/jobs", "", NULL);
+    j = expect("GET /api/jobs", "GET", "/api/jobs", &r, 200);
+    ok("GET /api/jobs: {jobs: [1 item], next, summary}",
+       cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(j, "jobs")) == 1 &&
+       has(j, "next", cJSON_IsString) && has(j, "summary", cJSON_IsObject));
+    cJSON_Delete(j); res_free(&r);
+    r = call("GET", "/api/jobs", "limit=1000", NULL);
+    cJSON_Delete(expect("GET /api/jobs with a limit that is too high", "GET", "/api/jobs", &r, 400));
+    res_free(&r);
+
     r = call("GET", "/api/jobs/abc123", NULL, NULL);
     j = expect("GET /api/jobs/{id}", "GET", "/api/jobs/{id}", &r, 200);
     ok("GET /api/jobs/{id}: {id, kind, status, reply} for a done chat job",

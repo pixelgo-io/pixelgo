@@ -423,6 +423,122 @@ static void route_chat(const http_req_t *req, http_res_t *res) {
     http_res_json(res, 202, out);   /* 202 Accepted: started, not finished */
 }
 
+/* "stopped" is a status here and not in /api/jobs/<id>, whose clients wait for
+   "done" or "failed" and would wait for ever. */
+static const char *job_status_text(const job_info_t *in) {
+    return in->status == JOB_RUNNING ? "running" :
+           in->status == JOB_DONE    ? "done" :
+           run_stopped(in->outcome)  ? "stopped" : "failed";
+}
+
+/*
+ * What ran and how it ended: GET /api/jobs
+ *
+ * A page of jobs, newest first, and the counts and the cost of all that match,
+ * not only of the page. A page ends at `limit` jobs or when it is full, so the
+ * answer keeps its maximum size however many there are.
+ */
+#define JOBS_LIST_MAX 131072
+
+static void route_jobs_list(const http_req_t *req, http_res_t *res) {
+    char since_s[32] = "", limit_s[16] = "", before[64] = "", kind[16] = "";
+    http_query_get(req->query, "since", since_s, sizeof(since_s));
+    http_query_get(req->query, "limit", limit_s, sizeof(limit_s));
+    http_query_get(req->query, "before", before, sizeof(before));
+    http_query_get(req->query, "kind", kind, sizeof(kind));
+
+    char *end = NULL;
+    long long since = strtoll(since_s, &end, 10);
+    if (*end || since < 0) { http_res_error(res, 400, "since must be a unix time in seconds"); return; }
+    long limit = limit_s[0] ? strtol(limit_s, &end, 10) : 50;
+    if ((limit_s[0] && *end) || limit < 1 || limit > 100) {
+        http_res_error(res, 400, "limit must be from 1 to 100");
+        return;
+    }
+    if (kind[0] && strcmp(kind, "chat") != 0 && strcmp(kind, "flow") != 0) {
+        http_res_error(res, 400, "kind must be chat or flow");
+        return;
+    }
+    /* Where the last page ended: "<started_ms>-<id>", as given in `next`. It names
+       a place in the order, so it still works if that job is gone. */
+    long long before_ms = 0;
+    const char *before_id = "";
+    if (before[0]) {
+        before_ms = strtoll(before, &end, 10);
+        if (end == before || *end != '-') { http_res_error(res, 400, "invalid before"); return; }
+        before_id = end + 1;
+    }
+
+    int n = 0;
+    job_info_t *list = jobs_list(&n);
+
+    cJSON *page = cJSON_CreateArray();
+    char next[64] = "";
+    long counts[4] = {0};   /* running, done, stopped, failed */
+    double cost = 0;
+    size_t size = 0;
+    int full = 0;
+
+    for (int i = 0; i < n; i++) {
+        const job_info_t *j = &list[i];
+        if (j->started_ms < since * 1000 || (kind[0] && strcmp(kind, j->kind) != 0)) continue;
+
+        const char *status = job_status_text(j);
+        counts[status[0] == 'r' ? 0 : status[0] == 'd' ? 1 : status[0] == 's' ? 2 : 3]++;
+        cost += (double)j->cost_micro_usd;
+
+        if (before[0] && (j->started_ms > before_ms ||
+            (j->started_ms == before_ms && strcmp(j->id, before_id) >= 0))) continue;
+        if (full) continue;
+
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "id", j->id);
+        cJSON_AddStringToObject(o, "kind", j->kind);
+        cJSON_AddStringToObject(o, "status", status);
+        cJSON_AddStringToObject(o, "reason", j->status == JOB_FAILED ? run_reason(j->outcome) : "");
+        cJSON_AddStringToObject(o, "error", j->error);
+        cJSON_AddStringToObject(o, "ws", j->ws);
+        cJSON_AddStringToObject(o, "name", j->name);
+        cJSON_AddStringToObject(o, "task", j->task);
+        cJSON_AddNumberToObject(o, "started_ms", (double)j->started_ms);
+        cJSON_AddNumberToObject(o, "ended_ms", (double)j->ended_ms);
+        cJSON_AddNumberToObject(o, "cost_micro_usd", (double)j->cost_micro_usd);
+
+        char *text = cJSON_PrintUnformatted(o);
+        size_t len = text ? strlen(text) + 1 : 0;
+        free(text);
+        if (cJSON_GetArraySize(page) >= limit || size + len > JOBS_LIST_MAX - 1024) {
+            cJSON_Delete(o);
+            full = 1;
+            const cJSON *last = cJSON_GetArrayItem(page, cJSON_GetArraySize(page) - 1);
+            snprintf(next, sizeof(next), "%.0f-%.31s",
+                     cJSON_GetObjectItemCaseSensitive(last, "started_ms")->valuedouble,
+                     cJSON_GetObjectItemCaseSensitive(last, "id")->valuestring);
+            continue;
+        }
+        size += len;
+        cJSON_AddItemToArray(page, o);
+    }
+    free(list);
+
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddItemToObject(o, "jobs", page);
+    cJSON_AddStringToObject(o, "next", next);
+    cJSON *sum = cJSON_AddObjectToObject(o, "summary");
+    cJSON_AddNumberToObject(sum, "running", (double)counts[0]);
+    cJSON_AddNumberToObject(sum, "done", (double)counts[1]);
+    cJSON_AddNumberToObject(sum, "stopped", (double)counts[2]);
+    cJSON_AddNumberToObject(sum, "failed", (double)counts[3]);
+    cJSON_AddNumberToObject(sum, "total_cost_micro_usd", cost);
+
+    char out[JOBS_LIST_MAX];
+    if (!json_serialize(o, out, sizeof(out)))
+        http_res_error(res, 500, "could not write the list");
+    else
+        http_res_json(res, 200, out);
+    cJSON_Delete(o);
+}
+
 /* A job's state: /api/jobs/<id> */
 static void route_job_get(const http_req_t *req, http_res_t *res) {
     /* extract the id from the path: /api/jobs/<id> */
@@ -450,9 +566,6 @@ static void route_job_get(const http_req_t *req, http_res_t *res) {
                 cJSON *nodes = cJSON_DetachItemFromObjectCaseSensitive(r, "nodes");
                 cJSON_AddItemToObject(o, "outputs", nodes ? nodes : cJSON_CreateArray());
 
-                if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "stopped")))
-                    cJSON_AddTrueToObject(o, "stopped");
-
                 cJSON *ti = cJSON_GetObjectItemCaseSensitive(r, "total_input_tokens");
                 cJSON *to = cJSON_GetObjectItemCaseSensitive(r, "total_output_tokens");
                 cJSON *tcw = cJSON_GetObjectItemCaseSensitive(r, "total_cache_write_tokens");
@@ -473,8 +586,11 @@ static void route_job_get(const http_req_t *req, http_res_t *res) {
             cJSON_AddStringToObject(o, "reply", job.result);
         }
     }
-    if (job.status == JOB_FAILED)
+    if (job.status == JOB_FAILED) {
         cJSON_AddStringToObject(o, "error", job.error);
+        cJSON_AddStringToObject(o, "reason", run_reason(job.info.outcome));
+        if (run_stopped(job.info.outcome)) cJSON_AddTrueToObject(o, "stopped");
+    }
 
     char out[JOB_RESULT_MAX + 2048];
     if (!json_serialize(o, out, sizeof(out)))
@@ -1643,6 +1759,7 @@ static const web_route_t ROUTES[] = {
     { "POST", "/api/flow/diagram",               CT_JSON, 16384,                route_flow_diagram },
     { "POST", "/api/flow/graph",                 CT_JSON, 32768,                route_flow_graph },
     { "POST", "/api/flow/run",                   CT_JSON, SMALL,                route_flow_run },
+    { "GET",  "/api/jobs",                       CT_JSON, JOBS_LIST_MAX,         route_jobs_list },
     { "GET",  "/api/jobs/{id}",                  CT_JSON, JOB_RESULT_MAX + 2048, route_job_get },
     { "GET",  "/api/jobs/{id}/events",           CT_JSON, 131072,               route_job_events },
     { "GET",  "/api/jobs/{id}/data-edit-source", CT_TEXT, DATA_EDIT_SOURCE_MAX, route_job_data_edit_source },

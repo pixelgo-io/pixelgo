@@ -159,14 +159,14 @@ void event_graph_done(long total_cost_micro_usd, long total_ms) {
 }
 
 void event_graph_failed(const char *error) {
-    char e[256];
+    char e[700];
     json_escape(error ? error : "", e, sizeof(e));
     emit("{\"t\":\"graph_failed\",\"ms\":%lld,\"error\":\"%s\"}",
          now_ms() - g_start_ms, e);
 }
 
 void event_graph_stopped(const char *why) {
-    char e[256];
+    char e[700];
     json_escape(why ? why : "", e, sizeof(e));
     emit("{\"t\":\"graph_stopped\",\"ms\":%lld,\"why\":\"%s\"}",
          now_ms() - g_start_ms, e);
